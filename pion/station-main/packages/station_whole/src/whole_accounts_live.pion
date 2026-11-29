@@ -756,10 +756,26 @@ pub fn parse_codex_quota(body : base_codec::Json, now_ms : Int64, lang : station
   match base_codec::json_get(body, "credits") {
     Some(c) => match c {
       base_codec::Json::Obj(_) => {
-        let has = match json_field_bool(c, "hasCredits") {
+        let raw_has = match json_field_bool(c, "hasCredits") {
           Some(b) => b
           None => json_field_bool(c, "has_credits") == Some(true)
         }
+        let overage_blocked = json_field_bool(c, "overage_limit_reached") == Some(true) ||
+        json_field_bool(c, "overageLimitReached") == Some(true) ||
+        json_field_bool(body, "spendControlReached") == Some(true) ||
+        json_field_bool(body, "spend_control_reached") == Some(true) ||
+        (match base_codec::json_get(body, "spend_control") {
+          Some(sc) => json_field_bool(sc, "reached") == Some(true)
+          None => false
+        }) ||
+        (match json_field_str(body, "rateLimitReachedType") {
+          Some(s) if s.trim().length() > 0 => true
+          _ => match json_field_str(body, "rate_limit_reached_type") {
+            Some(s) if s.trim().length() > 0 => true
+            _ => false
+          }
+        })
+        let has = raw_has && !overage_blocked
         let unlim = json_field_bool(c, "unlimited") == Some(true)
         let bal : base_codec::Json = match base_codec::json_get(c, "balance") {
           Some(base_codec::Json::Str(s)) => base_codec::json_str(s)
@@ -1363,6 +1379,36 @@ pub fn load_all_profile_quotas_sql(store : WholeStore) -> Map[String, base_codec
           if pid.length() > 0 && qstr.length() > 0 {
             match base_codec::json_parse(qstr) {
               base_codec::JsonParseResult::Ok(j) => out.set(pid, j)
+              base_codec::JsonParseResult::Err(_) => ()
+            }
+          }
+        }
+        out
+      }
+      Err(_) => out
+    }
+  }
+}
+
+/// Each profile's `station_sessions::check_allowed_models` from `profile_status.check_json` (Node `accounts/index.ts`
+/// `allowedModels`), for those whose check listed any.
+pub fn load_all_profile_allowed_models_sql(store : WholeStore) -> Map[String, Array[String]] {
+  let out : Map[String, Array[String]] = Map::new()
+  match store.require_open() {
+    Err(_) => out
+    Ok(st) => match st.db.all("SELECT profile, check_json FROM profile_status WHERE check_json IS NOT NULL", []) {
+      Ok(rows) => {
+        for i in 0..<rows.length() {
+          let pid = match rows[i].get("profile") { Some(base_codec::Json::Str(s)) => s, _ => "" }
+          let cstr = match rows[i].get("check_json") { Some(base_codec::Json::Str(s)) => s, _ => "" }
+          if pid.length() > 0 && cstr.length() > 0 {
+            match base_codec::json_parse(cstr) {
+              base_codec::JsonParseResult::Ok(j) => {
+                let ms = station_sessions::check_allowed_models(j)
+                if ms.length() > 0 {
+                  out.set(pid, ms)
+                }
+              }
               base_codec::JsonParseResult::Err(_) => ()
             }
           }
@@ -3448,4 +3494,33 @@ pub fn live_profile_allowed_in_ws(
     _ => None
   }
   station_drivers::allowed_in(p, ws_opt, home_opt)
+}
+
+/// Formats the localized chat notice when a subscription profile enters overage-credit spending (`accounts.ts` `formatOverageCreditsNotice` 1:1).
+pub fn format_overage_credits_notice(
+  lang : station_ops::Lang,
+  profile_name : String,
+  unlimited : Bool,
+  balance : Option[String],
+) -> String {
+  if unlimited {
+    return station_ops::tr(lang, "station.notice.overageCreditsUnlimited", args=[("profile", profile_name)])
+  }
+  let raw = match balance {
+    Some(b) if b.trim().length() > 0 => b.trim()
+    _ => "0"
+  }
+  let credits_text = match station_drivers::extract_cu_amount(raw) {
+    Some(num) => station_drivers::format_credits_decimal(num) + " CU"
+    None => station_ops::tr(
+      lang,
+      "station.notice.creditsBalance",
+      args=[("balance", station_drivers::format_credits_decimal(raw))],
+    )
+  }
+  station_ops::tr(
+    lang,
+    "station.notice.overageCredits",
+    args=[("profile", profile_name), ("credits", credits_text)],
+  )
 }

@@ -1,6 +1,6 @@
 // Wave 17A-Whole-Cutover Release Gate Real-Machine E2E Suite (`stillfail-station-pion` `roles:rig,whole`):
-// Zero temporary wrappers — real Rust Launcher + real MB Front + real `stillfail-station-pion` +
-// real Node Station + real `stillfail-runner`!
+// Zero temporary wrappers — real Rust Launcher + real Pion Front (`stillfail-pion`, with explicit MB Front compat test) +
+// real `stillfail-station-pion` + real Node Station + real `stillfail-runner`!
 //
 // 1. Zero-Wrapper Full Station Launch & `is_rig` Auto-Routing (`whole_daemon` vs `rig_daemon`).
 // 2. Real Node Station <-> Pion Whole Station Bidirectional Hot Handover (`SIGUSR2`):
@@ -338,6 +338,29 @@ function readHubPid(data: string): number {
   }
 }
 
+function readFrontPid(data: string): number {
+  try {
+    const n = Number(readFileSync(join(data, "run/front.pid"), "utf8").trim());
+    return Number.isInteger(n) && n > 0 ? n : 0;
+  } catch {
+    return 0;
+  }
+}
+
+async function assertFrontEngine(data: string, engine: "pion" | "mb"): Promise<number> {
+  const pid = await until(`${engine} front pid`, () => {
+    const p = readFrontPid(data);
+    return p > 0 && isAlive(p) ? p : null;
+  });
+  const cmd = readProcCmdline(pid);
+  const wantBin = engine === "pion" ? "stillfail-pion" : "stillfail-reader";
+  assert.ok(
+    cmd.includes(wantBin) && cmd.includes("--builder") && cmd.includes("mesh"),
+    `expected ${engine} front (${wantBin} --builder mesh), got pid=${pid} cmdline=${cmd}`,
+  );
+  return pid;
+}
+
 function readPorts(data: string): { admin?: number; mcp?: number } {
   try {
     return JSON.parse(readFileSync(join(data, "run/ports.json"), "utf8"));
@@ -361,12 +384,21 @@ function installReleaseDir(
   readerBin: string,
   runnerBin: string,
   withRealNodeMain: boolean,
+  frontMode: "pion" | "mb" = "pion",
 ): void {
   mkdirSync(join(appDir, "station"), { recursive: true });
   // ZERO WRAPPER: real `stillfail-station-pion` binary placed directly in `<app>/station/`!
   const installedPion = join(appDir, "station", "stillfail-station-pion");
   copyFileSync(pionBin, installedPion);
   chmodSync(installedPion, 0o755);
+
+  if (frontMode === "pion") {
+    const installedPionFront = join(appDir, "station", "stillfail-pion");
+    copyFileSync(pionFrontBin, installedPionFront);
+    chmodSync(installedPionFront, 0o755);
+    // Production beta channel defaults the launcher's mesh front to real `stillfail-pion`.
+    writeFileSync(join(appDir, "CHANNEL"), "beta\n");
+  }
 
   const installedReader = join(appDir, "station", "stillfail-reader");
   copyFileSync(readerBin, installedReader);
@@ -416,10 +448,44 @@ function readProcCmdline(pid: number): string {
   }
 }
 
+// setup-env.mjs sets STILLFAIL_PION_READER to a nonexistent sentinel when pion-reader is not passed via native.ts.
+// Clear that sentinel so each test's installed `<app>/station/stillfail-pion` is used by default.
+if (process.env.STILLFAIL_PION_READER && !existsSync(process.env.STILLFAIL_PION_READER)) {
+  delete process.env.STILLFAIL_PION_READER;
+}
+
 const pionBin = resolvePionBinary();
+const pionFrontBin = resolveNativeTool("STILLFAIL_PION_READER", "pion-reader", "stillfail-pion");
 const launcherBin = resolveNativeTool("STILLFAIL_LAUNCHER", "launcher", "stillfail-station");
 const readerBin = resolveNativeTool("STILLFAIL_MB_READER", "reader", "stillfail-reader");
 const runnerBin = resolveNativeTool("STILLFAIL_RUNNER", "runner", "stillfail-runner");
+
+function lockedLauncherEnv(
+  appDir: string,
+  extra: NodeJS.ProcessEnv = {},
+  frontMode: "pion" | "mb" | "default" = "pion",
+): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    STILLFAIL_STATION_PION: join(appDir, "station", "stillfail-station-pion"),
+    STILLFAIL_MB_READER: join(appDir, "station", "stillfail-reader"),
+    STILLFAIL_RUNNER: join(appDir, "station", "stillfail-runner"),
+    ...extra,
+  };
+  if (frontMode === "default") {
+    // Verify production `CHANNEL=beta` default selects real Pion Front without STILLFAIL_READER_MESH override.
+    delete env.STILLFAIL_READER_MESH;
+    delete env.STILLFAIL_READER_ENGINE;
+    env.STILLFAIL_PION_READER = join(appDir, "station", "stillfail-pion");
+  } else if (frontMode === "pion") {
+    env.STILLFAIL_READER_MESH = "pion";
+    env.STILLFAIL_PION_READER = join(appDir, "station", "stillfail-pion");
+  } else {
+    env.STILLFAIL_READER_MESH = "mb";
+    delete env.STILLFAIL_PION_READER;
+  }
+  return env;
+}
 
 test("W17A.1: Zero-wrapper real Launcher routes whole station -> whole_daemon and rig-only -> rig_daemon", async () => {
   // Verify `--version` directly advertises `roles:rig,whole` without any wrapper.
@@ -460,12 +526,15 @@ test("W17A.1: Zero-wrapper real Launcher routes whole station -> whole_daemon an
   const wholeUdp = await pickFreeUdpPort();
   const wholeLogs: string[] = [];
   const wholeLauncher = spawn(launcherBin, ["run", "--app", wholeApp, "--data", wholeData, "--port", "0"], {
-    env: {
-      ...process.env,
-      STILLFAIL_NO_DISCOVERY: "1",
-      STILLFAIL_NO_DHT: "1",
-      STILLFAIL_MESH_BIND_ADDR: `127.0.0.1:${wholeUdp}`,
-    },
+    env: lockedLauncherEnv(
+      wholeApp,
+      {
+        STILLFAIL_NO_DISCOVERY: "1",
+        STILLFAIL_NO_DHT: "1",
+        STILLFAIL_MESH_BIND_ADDR: `127.0.0.1:${wholeUdp}`,
+      },
+      "default",
+    ),
     stdio: ["ignore", "pipe", "pipe"],
   });
   children.push(wholeLauncher);
@@ -477,6 +546,7 @@ test("W17A.1: Zero-wrapper real Launcher routes whole station -> whole_daemon an
     return p > 0 && isAlive(p) ? p : null;
   });
   assert.match(readProcCmdline(wholePid), /stillfail-station-pion/, `expected real pion binary, got: ${readProcCmdline(wholePid)}`);
+  await assertFrontEngine(wholeData, "pion");
   const wholePort = await until("whole loopback port", () => readPorts(wholeData).admin || null);
   const hz = await httpCall(wholePort, "GET", "/healthz");
   assert.equal(hz.status, 200);
@@ -536,12 +606,11 @@ test("W17A.1: Zero-wrapper real Launcher routes whole station -> whole_daemon an
   const rigUdp = await pickFreeUdpPort();
   const rigLogs: string[] = [];
   const rigLauncher = spawn(launcherBin, ["run", "--app", rigApp, "--data", rigData, "--port", "0"], {
-    env: {
-      ...process.env,
+    env: lockedLauncherEnv(rigApp, {
       STILLFAIL_NO_DISCOVERY: "1",
       STILLFAIL_NO_DHT: "1",
       STILLFAIL_MESH_BIND_ADDR: `127.0.0.1:${rigUdp}`,
-    },
+    }),
     stdio: ["ignore", "pipe", "pipe"],
   });
   children.push(rigLauncher);
@@ -553,6 +622,7 @@ test("W17A.1: Zero-wrapper real Launcher routes whole station -> whole_daemon an
     return p > 0 && isAlive(p) ? p : null;
   });
   assert.match(readProcCmdline(rigPid), /stillfail-station-pion/);
+  await assertFrontEngine(rigData, "pion");
   const rigPort = await until("rig loopback port", () => readPorts(rigData).admin || null);
   const rigHz = await httpCall(rigPort, "GET", "/healthz");
   assert.equal(rigHz.status, 200);
@@ -596,13 +666,11 @@ test("W17A.2: Real Node Station <-> Pion Whole Station bidirectional SIGUSR2 han
   const udpPort = await pickFreeUdpPort();
   const logs: string[] = [];
   const launcher = spawn(launcherBin, ["run", "--app", appDir, "--data", dataDir, "--port", "0"], {
-    env: {
-      ...process.env,
+    env: lockedLauncherEnv(appDir, {
       STILLFAIL_NO_DISCOVERY: "1",
       STILLFAIL_NO_DHT: "1",
       STILLFAIL_MESH_BIND_ADDR: `127.0.0.1:${udpPort}`,
-      STILLFAIL_READER_ENGINE: "mb",
-    },
+    }),
     stdio: ["ignore", "pipe", "pipe"],
   });
   children.push(launcher);
@@ -626,6 +694,7 @@ test("W17A.2: Real Node Station <-> Pion Whole Station bidirectional SIGUSR2 han
     readProcComm(nodePid1).includes("node") || readProcCmdline(nodePid1).includes("main.js"),
     `expected Node station first, got cmdline=${readProcCmdline(nodePid1)}`,
   );
+  const frontPid0 = await assertFrontEngine(dataDir, "pion");
 
   // Spawn a REAL `stillfail-runner` hosting a live process that emits pre-handover output,
   // waits on a gate file, then emits post-handover UTF-8 output and exits.
@@ -738,6 +807,8 @@ exit 0
   );
   assert.notEqual(pionPid, nodePid1);
   assert.match(readProcCmdline(pionPid), /stillfail-station-pion/);
+  const frontPid1 = await assertFrontEngine(dataDir, "pion");
+  assert.equal(frontPid1, frontPid0, "Pion Front PID must be preserved across Node -> Pion SIGUSR2 handover");
 
   // Release the live runner so Pion receives & commits post-handover UTF-8 output seamlessly!
   writeFileSync(gateFile, "go\n");
@@ -788,6 +859,8 @@ exit 0
     30_000,
   );
   assert.notEqual(nodePid2, pionPid);
+  const frontPid2 = await assertFrontEngine(dataDir, "pion");
+  assert.equal(frontPid2, frontPid0, "Pion Front PID must be preserved across Pion -> Node SIGUSR2 handover");
 
   const portAfter = await until("loopback port after rollback", () => readPorts(dataDir).admin || null);
   const hzAfter = await httpCall(portAfter, "GET", "/healthz");
@@ -1795,6 +1868,28 @@ test("W17B-5.7: Pure Pion native external connects (Slack + Comma + cross-statio
   const mesh = resolveMeshAddon();
   const { grantKeys, signMemberJwt } = makeGrantKeysAndSigner();
 
+  // Passive mock `claude` CLI: consumes delivered turns without invoking a host `claude` binary
+  // or posting on its own, keeping external-connect scenarios hermetic on Linux & macOS.
+  function writePassiveMockClaude(binDir: string): string {
+    mkdirSync(binDir, { recursive: true });
+    const scriptPath = join(binDir, "claude");
+    writeFileSync(
+      scriptPath,
+      `#!${process.execPath}
+const readline = require("node:readline");
+process.stdout.write(JSON.stringify({ type: "system", subtype: "init", session_id: "mock-b5-1" }) + "\\n");
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on("line", () => {});
+rl.on("close", () => process.exit(0));
+process.on("SIGTERM", () => process.exit(0));
+setInterval(() => {}, 60000);
+`,
+      { mode: 0o755 },
+    );
+    chmodSync(scriptPath, 0o755);
+    return binDir;
+  }
+
   async function peerRpc(
     ep: Endpoint,
     stationId: string,
@@ -1890,9 +1985,10 @@ test("W17B-5.7: Pure Pion native external connects (Slack + Comma + cross-statio
     await new Promise<void>((resolve) => commaSrv.listen(0, "127.0.0.1", () => resolve()));
     const commaPort = (commaSrv.address() as AddressInfo).port;
 
-    const dir = freshDir("w17b5-native-connects");
+    const dir = freshDir("b5");
     const appDir = join(dir, "app");
     const dataDir = join(dir, "data");
+    const mockBinDir = writePassiveMockClaude(join(dir, "mock-bin"));
     // withRealNodeMain = false: main.js exits 99 -> PROVES 100% pure Pion!
     installReleaseDir(appDir, pionBin, readerBin, runnerBin, false);
     mkdirSync(join(dataDir, "mesh"), { recursive: true });
@@ -1934,7 +2030,14 @@ test("W17B-5.7: Pure Pion native external connects (Slack + Comma + cross-statio
 
     const udpPort = await pickFreeUdpPort();
     const launcher = spawn(launcherBin, ["run", "--app", appDir, "--data", dataDir, "--port", "0"], {
-      env: { ...process.env, STILLFAIL_NO_DISCOVERY: "1", STILLFAIL_NO_DHT: "1", STILLFAIL_MESH_BIND_ADDR: `127.0.0.1:${udpPort}` },
+      env: {
+        ...process.env,
+        PATH: `${mockBinDir}:${process.env.PATH ?? ""}`,
+        STILLFAIL_RUNNER: runnerBin,
+        STILLFAIL_NO_DISCOVERY: "1",
+        STILLFAIL_NO_DHT: "1",
+        STILLFAIL_MESH_BIND_ADDR: `127.0.0.1:${udpPort}`,
+      },
       stdio: "ignore",
     });
     children.push(launcher);
@@ -1998,6 +2101,19 @@ test("W17B-5.7: Pure Pion native external connects (Slack + Comma + cross-statio
         ro.close();
       }
     }, 10_000);
+    // Wait until the passive runner drains inbound Slack deliveries so `chat_post`'s held-post
+    // concurrency guard does not hold the test's direct `/mcp` post.
+    await until("Slack session inbound deliveries drained", () => {
+      const ro = new DatabaseSync(join(dataDir, "stillfail.db"), { readOnly: true });
+      try {
+        const row = ro.prepare(
+          "SELECT COUNT(*) AS total, SUM(CASE WHEN delivered_at IS NULL THEN 1 ELSE 0 END) AS pending FROM deliveries WHERE session = ?",
+        ).get(slackSessRow.key) as { total: number; pending: number | null };
+        return row.total >= 1 && (row.pending ?? 0) === 0 ? true : null;
+      } finally {
+        ro.close();
+      }
+    }, 10_000);
     const mcpRes = await httpCall(
       mcpPort,
       "POST",
@@ -2011,13 +2127,43 @@ test("W17B-5.7: Pure Pion native external connects (Slack + Comma + cross-statio
       }),
     );
     assert.equal(mcpRes.status, 200, mcpRes.body);
+    assert.notEqual(JSON.parse(mcpRes.body).result?.isError, true, `chat_post failed: ${mcpRes.body}`);
     await until("Outbound Slack chat.postMessage received", () =>
       slackPosted.some((b) => b.includes("reply-from-pion-mcp")) ? true : null,
     10_000);
 
-    // 1a-ii (Opus R2 P1-C): Pure-card `chat_post` (no `text`, only `card`) persists `entries.card`
-    // in SQLite, returns structured JSON with `thread`, and forwards Block Kit card to Slack;
-    // `chat_state` returns structured JSON with `thread` so status-line gating executes.
+    // 1a-ii (Opus R2 P1-C + P0-G3): `chat_post` with a card requires accompanying `text` (matching Node
+    // `conversations.ts`); card + text persists `entries.card` in SQLite, returns structured JSON with
+    // `thread`, and forwards Block Kit card to Slack; `chat_state` returns structured JSON with `thread`
+    // so status-line gating executes.
+    const cardNoTextRes = await httpCall(
+      mcpPort,
+      "POST",
+      "/mcp",
+      { "content-type": "application/json", authorization: `Bearer ${slackSessRow.token}` },
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: 20,
+        method: "tools/call",
+        params: {
+          name: "chat_post",
+          arguments: {
+            to: "C_B5/1700.100",
+            card: { type: "options", options: [{ label: "ApproveCard" }] },
+          },
+        },
+      }),
+    );
+    assert.equal(cardNoTextRes.status, 200, cardNoTextRes.body);
+    const cardNoTextBody = JSON.parse(cardNoTextRes.body);
+    assert.equal(cardNoTextBody.result?.isError, true, `card without text should be rejected: ${cardNoTextRes.body}`);
+    assert.match(String(cardNoTextBody.result?.content?.[0]?.text ?? ""), /text is required with a card/);
+    assert.equal(
+      slackPosted.some((b) => b.includes("ApproveCard")),
+      false,
+      "rejected card-without-text must not post to Slack",
+    );
+
     const cardPostRes = await httpCall(
       mcpPort,
       "POST",
@@ -2031,15 +2177,17 @@ test("W17B-5.7: Pure Pion native external connects (Slack + Comma + cross-statio
           name: "chat_post",
           arguments: {
             to: "C_B5/1700.100",
+            text: "Please choose an option",
             card: { type: "options", options: [{ label: "ApproveCard" }] },
           },
         },
       }),
     );
     assert.equal(cardPostRes.status, 200, cardPostRes.body);
+    assert.notEqual(JSON.parse(cardPostRes.body).result?.isError, true, `card chat_post failed: ${cardPostRes.body}`);
     const cardPostParsed = JSON.parse(JSON.parse(cardPostRes.body).result.content[0].text);
-    assert.ok(cardPostParsed.thread > 0 && cardPostParsed.n > 0, `P1-C card-only chat_post must return structured thread/n, got: ${cardPostRes.body}`);
-    await until("P1-C outbound Slack card-only post received", () =>
+    assert.ok(cardPostParsed.thread > 0 && cardPostParsed.n > 0, `P1-C card chat_post must return structured thread/n, got: ${cardPostRes.body}`);
+    await until("P1-C outbound Slack card post received", () =>
       slackPosted.some((b) => b.includes("ApproveCard")) ? true : null,
     10_000);
     {
@@ -2098,9 +2246,10 @@ test("W17B-5.7: Pure Pion native external connects (Slack + Comma + cross-statio
 
   // --- Scenario 2: Pure Pion cross-station connect.event + remote-connects.json + comma.read_file (zero Node!) ---
   {
-    const dir = freshDir("w17b5-remote-connects");
+    const dir = freshDir("b5-rem");
     const appDir = join(dir, "app");
     const dataDir = join(dir, "data");
+    const mockBinDir = writePassiveMockClaude(join(dir, "mock-bin"));
     installReleaseDir(appDir, pionBin, readerBin, runnerBin, false);
     mkdirSync(join(dataDir, "mesh"), { recursive: true });
     const idRes = spawnSync(pionBin, ["id", "--data", dataDir], { encoding: "utf8" });
@@ -2142,7 +2291,14 @@ test("W17B-5.7: Pure Pion native external connects (Slack + Comma + cross-statio
 
     const udpPort = await pickFreeUdpPort();
     const launcher = spawn(launcherBin, ["run", "--app", appDir, "--data", dataDir, "--port", "0"], {
-      env: { ...process.env, STILLFAIL_NO_DISCOVERY: "1", STILLFAIL_NO_DHT: "1", STILLFAIL_MESH_BIND_ADDR: `127.0.0.1:${udpPort}` },
+      env: {
+        ...process.env,
+        PATH: `${mockBinDir}:${process.env.PATH ?? ""}`,
+        STILLFAIL_RUNNER: runnerBin,
+        STILLFAIL_NO_DISCOVERY: "1",
+        STILLFAIL_NO_DHT: "1",
+        STILLFAIL_MESH_BIND_ADDR: `127.0.0.1:${udpPort}`,
+      },
       stdio: "ignore",
     });
     children.push(launcher);
@@ -2350,9 +2506,10 @@ test("W17B-5.7: Pure Pion native external connects (Slack + Comma + cross-statio
 
     // (b) Wave 17C-1: Clean Pion whole station WITHOUT any test env flag accepts
     // runtime `connect.event` natively and persists the remote connect + session + entry.
-    const dir = freshDir("w17c1-native-connect-event");
+    const dir = freshDir("b5-ev");
     const appDir = join(dir, "app");
     const dataDir = join(dir, "data");
+    const mockBinDir = writePassiveMockClaude(join(dir, "mock-bin"));
     installReleaseDir(appDir, pionBin, readerBin, runnerBin, false);
     mkdirSync(join(dataDir, "mesh"), { recursive: true });
     const idRes = spawnSync(pionBin, ["id", "--data", dataDir], { encoding: "utf8" });
@@ -2376,7 +2533,14 @@ test("W17B-5.7: Pure Pion native external connects (Slack + Comma + cross-statio
     );
     const udpPort = await pickFreeUdpPort();
     const launcher = spawn(launcherBin, ["run", "--app", appDir, "--data", dataDir, "--port", "0"], {
-      env: { ...process.env, STILLFAIL_NO_DISCOVERY: "1", STILLFAIL_NO_DHT: "1", STILLFAIL_MESH_BIND_ADDR: `127.0.0.1:${udpPort}` },
+      env: {
+        ...process.env,
+        PATH: `${mockBinDir}:${process.env.PATH ?? ""}`,
+        STILLFAIL_RUNNER: runnerBin,
+        STILLFAIL_NO_DISCOVERY: "1",
+        STILLFAIL_NO_DHT: "1",
+        STILLFAIL_MESH_BIND_ADDR: `127.0.0.1:${udpPort}`,
+      },
       stdio: "ignore",
     });
     children.push(launcher);
@@ -3279,4 +3443,75 @@ test("W17C-1 R2 (P0-6): Native --internal-replica-restore safety matrix (6c-6j: 
     assert.equal(verNonEmpty, 12, "6j-v12-nonempty must NEVER silently bump v12 user_version to 13");
     assert.ok(localRows.length >= 1, "6j-v12-nonempty preserves local v12 entry");
   }
+});
+
+test("W2-E': Explicit MB Front compatibility (STILLFAIL_READER_MESH=mb) with real Rust Launcher + stillfail-station-pion", async () => {
+  const mesh = resolveMeshAddon();
+  const { grantKeys, signMemberJwt } = makeGrantKeysAndSigner();
+
+  const dir = freshDir("mb-front-compat");
+  const appDir = join(dir, "app");
+  const dataDir = join(dir, "data");
+  installReleaseDir(appDir, pionBin, readerBin, runnerBin, false, "mb");
+  mkdirSync(join(dataDir, "mesh"), { recursive: true });
+  writeFileSync(join(dataDir, "config.json"), JSON.stringify({ engine: "pion" }));
+
+  const idRes = spawnSync(pionBin, ["id", "--data", dataDir], { encoding: "utf8" });
+  assert.equal(idRes.status, 0, idRes.stderr);
+  const stationId = idRes.stdout.trim();
+  writeFileSync(
+    join(dataDir, "mesh", "cloud.json"),
+    JSON.stringify({
+      workspace: "ws-mb-compat",
+      workspace_name: "MbCompat",
+      station: stationId,
+      name: "pion-mb-compat",
+      peers: [],
+      relay_urls: [],
+      grant_keys: grantKeys,
+    }),
+  );
+
+  const udpPort = await pickFreeUdpPort();
+  const launcher = spawn(launcherBin, ["run", "--app", appDir, "--data", dataDir, "--port", "0"], {
+    env: lockedLauncherEnv(
+      appDir,
+      {
+        STILLFAIL_NO_DISCOVERY: "1",
+        STILLFAIL_NO_DHT: "1",
+        STILLFAIL_MESH_BIND_ADDR: `127.0.0.1:${udpPort}`,
+      },
+      "mb",
+    ),
+    stdio: "ignore",
+  });
+  children.push(launcher);
+
+  const hubPid = await until("MB compat hub.json", () => {
+    const p = readHubPid(dataDir);
+    return p > 0 && isAlive(p) ? p : null;
+  });
+  assert.match(readProcCmdline(hubPid), /stillfail-station-pion/);
+  await assertFrontEngine(dataDir, "mb");
+
+  const clientEp = await bindClientEp(mesh);
+  const jwt = signMemberJwt({
+    ws: "ws-mb-compat",
+    device: clientEp.id(),
+    sub: "u-mb",
+    email: "mb@example.com",
+    name: "MbCompat",
+    role: "owner",
+  });
+  const { conn } = await until("MB compat admin connect", () =>
+    openAdminConn(clientEp, stationId, `127.0.0.1:${udpPort}`, jwt),
+  );
+  const stResp = await adminRequest(conn, "GET", "/status");
+  assert.equal(stResp.status, 200, stResp.body.toString("utf8"));
+  const stJson = JSON.parse(stResp.body.toString("utf8"));
+  assert.equal(stJson.station, stationId);
+  conn.close(0, "done");
+
+  launcher.kill("SIGTERM");
+  await until("MB compat launcher exit", () => launcher.exitCode !== null || launcher.signalCode !== null);
 });

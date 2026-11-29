@@ -82,6 +82,7 @@ builders_requested = { path = "../station/packages/builders_requested" }
 builders_search = { path = "../station/packages/builders_search" }
 builders_stateful = { path = "../station/packages/builders_stateful" }
 builders_usage = { path = "../station/packages/builders_usage" }
+front_wire = { path = "../station/packages/front_wire" }
 transcript_io = { path = "../station/packages/transcript_io" }
 locate = { path = "../station/packages/locate" }
 admit = { path = "../station/packages/admit" }
@@ -95,6 +96,9 @@ readops_views = { path = "../station/packages/readops_views" }
 parse_claude = { path = "../station/packages/parse_claude" }
 parse_codex = { path = "../station/packages/parse_codex" }
 parse_acp = { path = "../station/packages/parse_acp" }
+parse_cursor = { path = "../station/packages/parse_cursor" }
+parse_dsh = { path = "../station/packages/parse_dsh" }
+parse_pi = { path = "../station/packages/parse_pi" }
 role = { path = "../rules/packages/role" }
 form = { path = "../rules/packages/form" }
 fork = { path = "../rules/packages/fork" }

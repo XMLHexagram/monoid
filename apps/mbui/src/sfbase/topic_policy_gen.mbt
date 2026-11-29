@@ -36,7 +36,7 @@ fn topic_policy_param_str(params : Json, key : String) -> String? {
 }
 
 ///|
-/// Whether topic `name` is one of the 126 protocol topics in `client/core-ts/src/protocol.ts`.
+/// Whether topic `name` is one of the 127 protocol topics in `client/core-ts/src/protocol.ts`.
 #warnings("-unused_value") // verified by sfbase/topic_policy_wbtest.mbt
 fn topic_policy_known(name : String, _params : Json) -> Bool {
   match name {
@@ -104,6 +104,7 @@ fn topic_policy_known(name : String, _params : Json) -> Bool {
     "linkPreview" => true
     "filePeek" => true
     "messagePeek" => true
+    "chatPeek" => true
     "newChat" => true
     "preset" => true
     "otherPresets" => true
@@ -315,6 +316,11 @@ pub fn topic_policy_keep_by(name : String, params : Json, views : Bool, policy :
     "drivePlace" => if views && !topic_policy_typed(params) { 24 } else { 0 }
     "releases" => if views && policy && !topic_policy_typed(params) { 4 } else { 0 }
     "fonts" => if views && policy && !topic_policy_typed(params) { 4 } else { 0 }
+    "stationMove" =>
+      match topic_policy_param_str(params, "to") {
+        Some("") => if views && policy && !topic_policy_typed(params) { 8 } else { 0 }
+        _ => 0
+      }
     "stationPart" =>
       match topic_policy_param_str(params, "part") {
         Some("profiles") | Some("updates") | Some("copies") => if views && !topic_policy_typed(params) { 24 } else { 0 }
@@ -357,6 +363,11 @@ pub fn topic_policy_show_kept_by(name : String, params : Json, views : Bool, pol
     | "usageWorkload"
     | "releases"
     | "fonts" => policy
+    "stationMove" =>
+      match topic_policy_param_str(params, "to") {
+        Some("") => policy
+        _ => false
+      }
     "stationPart" =>
       match topic_policy_param_str(params, "part") {
         Some("profiles") | Some("updates") | Some("copies") => true

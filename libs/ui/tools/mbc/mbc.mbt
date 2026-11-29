@@ -867,6 +867,23 @@ fn is_init(unit : Bytes) -> Bool {
 }
 
 ///|
+/// Whether a unit filename matches an entry in MBC_LIGHT_UNITS or MBC_TEST_OPT_UNITS: an exact `.c` unit name
+/// (e.g. `foo.c`), an explicit trailing-underscore prefix (e.g. `foo_` matches `foo_*.c`), or a package unit label
+/// (e.g. `foo` matches single-chunk `foo.c` and multi-chunk `foo_*.c`, without matching `foobar.c`).
+fn matches_unit_label(unit : Bytes, entry : Bytes) -> Bool {
+  if entry.length() == 0 {
+    return false
+  }
+  if ends(entry, b".c") {
+    unit == entry
+  } else if entry[entry.length() - 1] == b'_' {
+    starts(unit, entry)
+  } else {
+    unit == cat([entry, b".c"]) || starts(unit, cat([entry, b"_"]))
+  }
+}
+
+///|
 /// Test source files' units (csplit): test.<unit>.c
 fn is_test_unit(unit : Bytes) -> Bool {
   starts(unit, b"test.")
@@ -903,11 +920,13 @@ fn is_data(unit : Bytes) -> Bool {
 }
 
 ///|
-/// MBC_LIGHT_UNITS lists unit name prefixes that use the init optimization level.
+/// MBC_LIGHT_UNITS lists exact `.c` unit names, trailing-underscore prefixes, or package labels (matched via
+/// matches_unit_label) that use the init optimization level (-O0 / /Od) while still preferring the program's own level
+/// from MBC_STORE via alt_argv.
 fn is_light_unit(unit : Bytes) -> Bool {
   match getenv("MBC_LIGHT_UNITS") {
     Some(list) =>
-      split_words(list).iter().any(fn(prefix) { prefix.length() > 0 && starts(unit, prefix) })
+      split_words(list).iter().any(fn(entry) { matches_unit_label(unit, entry) })
     None => false
   }
 }
@@ -1121,12 +1140,29 @@ fn split_jobs(
     ")",
   )
   let ext = if msvc { b".obj" } else { b".o" }
-  // MBC_TEST_OPT (-O1): the level a test's units (is_test_unit) compile at in a program at its own level, the store's
-  // object at that level taken first (alt_argv): -O2 took a change of mbui's 297 of sfapp's test units past the app
-  // build's five minutes on CI's four cores (44452414116, 2026-11-19), -O0 (MBC_LIGHT_TESTS) ran its tests 2.5 times
-  // as long (44243493008). Not in a program of MBC_LIGHT_TESTS, which is lighter already, nor with MSVC or LTO
+  // MBC_TEST_OPT (-O1): the level a test's units (is_test_unit) and any unit prefixes listed in MBC_TEST_OPT_UNITS
+  // compile at in a program at its own level, the store's object at that level taken first (alt_argv): -O2 took a
+  // change of mbui's 297 of sfapp's test units past the app build's five minutes on CI's four cores (44452414116,
+  // 2026-11-19), -O0 (MBC_LIGHT_TESTS) ran its tests 2.5 times as long (44243493008). Not in a program of
+  // MBC_LIGHT_TESTS, which is lighter already, nor with MSVC or LTO
   let test_level = match getenv("MBC_TEST_OPT") {
     Some(t) if !msvc && !lto && alt_flags is None => split_words(strip(t))
+    _ => []
+  }
+  let test_opt_prefixes = if test_level.length() > 0 {
+    match getenv("MBC_TEST_OPT_UNITS") {
+      Some(list) => split_words(list).filter(fn(p) { p.length() > 0 })
+      None => []
+    }
+  } else {
+    []
+  }
+  // MBC_LIGHT_KEEP_OPT (e.g. -O1): the level kept units (is_light_keep) in an MBC_LIGHT_TESTS program compile at
+  // when cold while still preferring the program's own level (alt_flags, -O2) from MBC_STORE first. Cold-compiling
+  // kept framework units at -O2 can push 4-core builds past 5 minutes, whereas -O0 slows tests ~2.5x; -O1 compiles
+  // significantly faster while keeping near--O2 runtime speed.
+  let keep_level = match getenv("MBC_LIGHT_KEEP_OPT") {
+    Some(t) if !msvc && !lto && alt_flags is Some(_) => split_words(strip(t))
     _ => []
   }
   let jobs = []
@@ -1136,13 +1172,25 @@ fn split_jobs(
     }
     // ThinLTO uses bitcode for every unit except moonbit_init's.
     let unopt = !lto && (is_data(name) || is_light_unit(name))
-    // (a unit MBC_LIGHT_KEEP names in a program of MBC_LIGHT_TESTS: at the program's own level, alt_flags, and nothing
-    // less optimised to fall back on)
-    let kept = match alt_flags {
-      Some(af) if !unopt && !is_init(name) && is_light_keep(name) => Some(af)
-      _ => None
+    // (a unit MBC_LIGHT_KEEP names in a program of MBC_LIGHT_TESTS: at the program's own level, alt_flags, or at
+    // MBC_LIGHT_KEEP_OPT while still trying alt_flags from MBC_STORE first)
+    let (kept, kept_fallback) = match alt_flags {
+      Some(af) if !unopt && !is_init(name) && is_light_keep(name) =>
+        if keep_level.length() > 0 {
+          let f = with_level(af, keep_level)
+          if f != af {
+            (Some(f), Some(af))
+          } else {
+            (Some(af), None)
+          }
+        } else {
+          (Some(af), None)
+        }
+      _ => (None, None)
     }
-    let tested = if test_level.length() > 0 && !unopt && !is_init(name) && is_test_unit(name) {
+    let in_test_opt = is_test_unit(name) ||
+      test_opt_prefixes.iter().any(fn(entry) { matches_unit_label(name, entry) })
+    let tested = if test_level.length() > 0 && !unopt && !is_init(name) && in_test_opt {
       let f = with_level(flags, test_level)
       if f != flags {
         Some(f)
@@ -1180,7 +1228,7 @@ fn split_jobs(
     let obj = path_join(objdir, cat([b"u_", sub(name, 0, name.length() - 2), ext]))
     let (argv, dep) = compile_args(cc, f, src, obj, msvc)
     let fallback = match alt_flags {
-      _ if kept is Some(_) => None
+      _ if kept is Some(_) => kept_fallback
       None if unopt && base != flags => Some(flags)
       None if tested is Some(_) => Some(flags)
       _ => alt_flags
@@ -2152,7 +2200,15 @@ fn core_obj_key(
     None => buf.write_byte(b'0')
   }
   buf.write_byte(b'\n')
-  for name in ["MBC_GROUP", "MBC_TEST_OPT", "MBC_LIGHT_UNITS", "MBC_LIGHT_KEEP", "MBC_LTO"] {
+  for name in [
+    "MBC_GROUP",
+    "MBC_TEST_OPT",
+    "MBC_TEST_OPT_UNITS",
+    "MBC_LIGHT_UNITS",
+    "MBC_LIGHT_KEEP",
+    "MBC_LIGHT_KEEP_OPT",
+    "MBC_LTO",
+  ] {
     buf.write_bytesview(utf8(name))
     buf.write_byte(b'=')
     match getenv(name) {

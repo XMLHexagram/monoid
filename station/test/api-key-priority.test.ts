@@ -173,3 +173,235 @@ test("Accounts.spend retries transient 402/credit failures with debounce before 
     await r.close();
   }
 });
+
+test("subscription with 100% used window and usable overage credits stays usable after included subscriptions and ahead of API keys", async () => {
+  const time = testClock();
+  const r = new Rig({ clock: time.clock });
+  try {
+    r.edit((raw) => {
+      raw.profiles = [
+        {
+          id: "cx-overage",
+          name: "Codex Pro (Overage Credits)",
+          runtime: "codex",
+          access: { kind: "subscription" },
+          home: "homes/cx-overage",
+          env: {},
+          models: ["gpt-6.2-astra"],
+        },
+        {
+          id: "cx-included",
+          name: "Codex Pro (Included)",
+          runtime: "codex",
+          access: { kind: "subscription" },
+          home: "homes/cx-included",
+          env: {},
+          models: ["gpt-6.2-astra"],
+        },
+        {
+          id: "or-codex",
+          name: "OpenRouter",
+          runtime: "codex",
+          access: { kind: "api-provider", provider: "openrouter", key: "sk-or" },
+          home: "homes/or-codex",
+          env: {},
+          models: ["gpt-6.2-astra"],
+          priority: 0,
+        },
+      ];
+      raw.apps = [{ id: "gpt", bind: { runtime: "codex", model: "gpt-6.2-astra" } }];
+    });
+
+    let includedUsed = 20;
+    let checkedAt = 1_000;
+    r.hub.accounts.setHealth((id) => {
+      if (id === "cx-overage") {
+        return {
+          check: { state: "ok" },
+          quota: {
+            state: "ok",
+            windows: [{ label: "每周", usedPercent: 100, resetsAt: 9_000_000_000, minutes: 10080 }],
+            credits: { hasCredits: true, unlimited: false, balance: "60822.8163200000" },
+            checkedAt,
+          },
+        };
+      }
+      if (id === "cx-included") {
+        return {
+          check: { state: "ok" },
+          quota: {
+            state: "ok",
+            windows: [{ label: "每周", usedPercent: includedUsed, resetsAt: 9_000_000_000, minutes: 10080 }],
+            checkedAt,
+          },
+        };
+      }
+      return { check: { state: "ok" }, quota: { state: "unsupported", windows: [], checkedAt } };
+    });
+
+    // 1. Included subscription allowance beats overage-credit subscription.
+    assert.equal(r.hub.accounts.pick(r.config.profiles, "gpt-6.2-astra", true).id, "cx-included");
+
+    // 2. When `cx-included` is also at 100% (no credits), `cx-overage` stays usable and beats the API key.
+    includedUsed = 100;
+    assert.equal(r.hub.accounts.pick(r.config.profiles, "gpt-6.2-astra", true).id, "cx-overage");
+
+    // 3. A session started on `cx-overage` stays on `cx-overage` across turns instead of moving to an API key.
+    await r.accept(message({ text: "<@UGPT> check overage" }), "gpt");
+    await settle();
+    const agent = r.codex.last();
+    const key = agent.options.route;
+    assert.equal(r.session(key).profile, "cx-overage");
+    agent.complete();
+    await settle();
+    assert.equal(r.hub.accounts.runOn(key).id, "cx-overage");
+
+    // 4. If `cx-overage` actually fails a turn with `rate_limit`, a subsequent quota refresh still reporting
+    // 100% window + positive credits does NOT prematurely clear `spent` (preventing flapping); an explicit reset does.
+    await time.adjust(5_000);
+    r.hub.accounts.spend(key, "cx-overage", null, "usage limit reached");
+    checkedAt = 20_000;
+    assert.equal(r.hub.accounts.healthOf("cx-overage").spent, true);
+    assert.equal(r.hub.accounts.pick(r.config.profiles, "gpt-6.2-astra", true).id, "or-codex");
+
+    r.hub.accounts.resetAllowance("cx-overage");
+    assert.equal(Boolean(r.hub.accounts.healthOf("cx-overage").spent), false);
+    assert.equal(r.hub.accounts.pick(r.config.profiles, "gpt-6.2-astra", true).id, "cx-overage");
+  } finally {
+    await r.close();
+  }
+});
+
+test("overage credits notice: posts once per overage window, orders after account switch, survives hub restart, and re-posts after reset", async () => {
+  const time = testClock();
+  const r = new Rig({ clock: time.clock });
+  try {
+    r.edit((raw) => {
+      raw.profiles = [
+        {
+          id: "cx-included",
+          name: "haowen@cue.surf",
+          runtime: "codex",
+          access: { kind: "subscription" },
+          home: `${r.dir}/homes/cx-inc`,
+          models: ["gpt-6.2-astra"],
+        },
+        {
+          id: "cx-overage",
+          name: "jiachen@cue.surf",
+          runtime: "codex",
+          access: { kind: "subscription" },
+          home: `${r.dir}/homes/cx-over`,
+          models: ["gpt-6.2-astra"],
+        },
+      ];
+      raw.apps = [{ id: "gpt", bind: { runtime: "codex", model: "gpt-6.2-astra" } }];
+    });
+
+    const weekMs = 7 * 24 * 60 * 60_000;
+    let incUsed = 20;
+    let overUsed = 100;
+    let overResetsAt = time.clock.currentTimeMillisUnsafe() + 5 * 24 * 60 * 60_000;
+    let overBalance = "60822.8163200000";
+    const healthFn = (id: string) => {
+      if (id === "cx-overage") {
+        return {
+          account: "jiachen@cue.surf",
+          check: { state: "ok" as const },
+          quota: {
+            state: "ok" as const,
+            windows: [{ label: "每周", usedPercent: overUsed, resetsAt: overResetsAt, minutes: 10080 }],
+            credits: { hasCredits: true, unlimited: false, balance: overBalance },
+            checkedAt: time.clock.currentTimeMillisUnsafe(),
+          },
+        };
+      }
+      return {
+        account: "haowen@cue.surf",
+        check: { state: "ok" as const },
+        quota: {
+          state: "ok" as const,
+          windows: [{ label: "每周", usedPercent: incUsed, resetsAt: time.clock.currentTimeMillisUnsafe() + weekMs, minutes: 10080 }],
+          checkedAt: time.clock.currentTimeMillisUnsafe(),
+        },
+      };
+    };
+    r.hub.accounts.setHealth(healthFn);
+
+    // Turn 1 starts on `cx-included` (20% used): zero overage notices.
+    const m1 = message({ text: "<@UGPT> turn 1" });
+    await r.accept(m1, "gpt");
+    await settle();
+    const a1 = r.codex.last();
+    assert.equal(r.session(a1.options.route).profile, "cx-included");
+    assert.equal(r.gptChat.texts().some((t) => t.includes("已开始使用积分")), false);
+
+    // `cx-included` hits its weekly limit (100%, no credits), so Turn 1 fails over onto `cx-overage` (100% + 60,822.81632 credits).
+    // Account switch notice MUST appear strictly before the overage-credits notice.
+    await time.adjust(5_000);
+    incUsed = 100;
+    a1.end({ kind: "failed", reason: "rate_limit", message: "usage limit reached" });
+    await settle();
+    const a2 = r.codex.last();
+    assert.notEqual(a2, a1);
+    assert.equal(r.session(a2.options.route).profile, "cx-overage");
+    a2.complete();
+    await settle();
+
+    const textsAfterTurn2 = r.gptChat.texts();
+    const switchIdx = textsAfterTurn2.findIndex((t) => t.includes("已切换账号：haowen@cue.surf → jiachen@cue.surf"));
+    const overageIdx = textsAfterTurn2.findIndex((t) => t.includes("账号「jiachen@cue.surf」已开始使用积分，当前剩余 60,822.81 积分"));
+    assert.ok(switchIdx >= 0, `expected account switch notice in: ${textsAfterTurn2.join(" | ")}`);
+    assert.ok(overageIdx > switchIdx, `expected overage notice after switch notice in: ${textsAfterTurn2.join(" | ")}`);
+
+    // Turn 3 on `cx-overage` in the same overage window does NOT repeat the notice, even as balance ticks down.
+    await time.adjust(5_000);
+    overBalance = "60750.00";
+    await r.accept({ ...m1, ts: "1100.000100", text: "<@UGPT> turn 3" }, "gpt");
+    await settle();
+    r.codex.last().complete();
+    await settle();
+    assert.equal(r.gptChat.texts().filter((t) => t.includes("已开始使用积分")).length, 1);
+
+    // Simulate station restart (new Hub over the same SQLite store): Turn 4 still does NOT duplicate the notice!
+    await time.adjust(5_000);
+    await r.hub.shutdown();
+    const chats = new Map([["cl", r.chat], ["gpt", r.gptChat], ["team", r.teamChat]]);
+    r.hub = r.newHub({ chats: (id) => chats.get(id) });
+    r.hub.accounts.setHealth(healthFn);
+    await r.accept({ ...m1, ts: "1101.000100", text: "<@UGPT> turn 4 after restart" }, "gpt");
+    await settle();
+    r.codex.last().complete();
+    await settle();
+    assert.equal(r.gptChat.texts().filter((t) => t.includes("已开始使用积分")).length, 1);
+
+    // Redeem reset coupon: weekly usage resets to 0% with a new window start (`newResetsAt - 7d = now`),
+    // then hits 100% again later (or mid-turn) -> posts a fresh overage notice with updated remaining credits!
+    await time.adjust(10_000);
+    const resetAtMs = time.clock.currentTimeMillisUnsafe();
+    overUsed = 0;
+    overResetsAt = resetAtMs + 10080 * 60_000;
+    r.hub.allowanceReset("cx-overage");
+    r.hub.quotaUpdated("cx-overage");
+
+    // Start Turn 5 at 98% (still within windows -> no notice yet), then cross 100% mid-turn via `quotaUpdated`.
+    overUsed = 98;
+    overBalance = "59100.5000";
+    await r.accept({ ...m1, ts: "1102.000100", text: "<@UGPT> turn 5 mid-turn cross" }, "gpt");
+    await settle();
+    const a5 = r.codex.last();
+    assert.equal(r.gptChat.texts().filter((t) => t.includes("已开始使用积分")).length, 1);
+
+    overUsed = 100;
+    r.hub.quotaUpdated("cx-overage");
+    await settle();
+    a5.complete();
+    await settle();
+
+    const overageNotices = r.gptChat.texts().filter((t) => t.includes("已开始使用积分"));
+    assert.equal(overageNotices.length, 2, r.gptChat.texts().join(" | "));
+    assert.ok(overageNotices[1]!.includes("账号「jiachen@cue.surf」已开始使用积分，当前剩余 59,100.5 积分"), overageNotices[1]);
+  } finally {
+    await r.close();
+  }
+});

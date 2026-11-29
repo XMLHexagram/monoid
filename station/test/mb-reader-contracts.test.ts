@@ -547,10 +547,10 @@ test("Agents stdout protocol: mb-agents.ts #said() handles all 8 frame types and
 // ── MB reader source SHA-256 drift manifest (alerts when MoonBit reader changes without Pion sync) ──
 
 const MB_READER_SHA256_MANIFEST: Record<string, string> = {
-  "actors.mbt": "c49eaf21d4ec43a2bb9ebbd6913a4747e4ea388e6ae7eea0f4277b36b7aed234",
-  "actor_base.mbt": "185a1015d8625ff90beea0c68d7f1f352b1f132085efa561799872e029393344",
+  "actors.mbt": "0f7474d2bdbf636910a67047ed175c2f3ae22ba735f8e4585fe083fc82ed8a24",
+  "actor_base.mbt": "927db1daab02f103d4a3221bfff6ce9ef8272c1a1b39533b21cd497cece8d2ad",
   "actor_store.mbt": "ff1a2ed085f37d4db234e76c29aea86f563aaa219bd5b148871064cd602313cd",
-  "actor_run.mbt": "d19f7f9d5b14a2c2e948c9a32f6701cc14bd13184ae62440d550f42fa750de12",
+  "actor_run.mbt": "1782fdf76ac002685bc115e2b94a63a329a0cd8bcf4e415f5165f3f69cc587d4",
   "jobs.mbt": "736b7df74c87a85c343e343afd9666a46d9c161a3cbe93ef3fe29b01ef90b818",
   "live.mbt": "adca5f31d70d745251d1768939d282269f67114bca3e565d598bfd12993f2171",
   "remote.mbt": "d8573ab63fd84f6d89b47d7a427c3a3a5c592282af00f9b94e6d713a32f4bc7a",
@@ -559,7 +559,7 @@ const MB_READER_SHA256_MANIFEST: Record<string, string> = {
   "remote_target.mbt": "93e88867ed80e83381784ad7b31ce5087791a91b5f72217774ca043f617f8741",
   "dirsync.mbt": "204b1f22ad9c7dea337572cfc0d4299fc4aed4e61d2c3624f1339b4ba3a32ddd",
   "dirsync_source.mbt": "6ed43f5b6c8103122e204d905a861414c839008153310603fae09f7ceb32c920",
-  "agents.mbt": "be1e2d950cc9d2b6355b7616a3c1339ad03406b4a80091bb2b1cf023727365c9",
+  "agents.mbt": "6955b2442708c79bd177502b81114c871c37b19ccca88935656676909d9c495c",
   "agents_codex.mbt": "6373ec1a5bab52bf12abe59206c081204fd3384d5a48fd457d0ad88e69f6a269",
   "agents_own.mbt": "af611cab4213a0f4a134d65a33435c344115c19f4777c1349016a38497d5e6ae",
 };

@@ -442,7 +442,8 @@ let real_size_known : Map[String, (Int, Int, Int)] = {
   "phone settings-profile-quota-kinds": (730, 485, 79),
   "phone settings-profile-lower": (730, 485, 79),
   "phone settings-profile-login": (730, 485, 79),
-  "phone settings-profile-login-failed": (800, 535, 52),
+  // Budget-raise: settings-profile-login-failed now opens profile:ws1/st1#cc (failed sign-in card and token entry) instead of falling back to the settings root
+  "phone settings-profile-login-failed": (730, 485, 79),
   "phone settings-profile-quota-failed": (730, 485, 79),
   "phone settings-profile-unshareable": (653, 425, 64),
   "phone settings-profile-blocked": (730, 485, 79),
@@ -696,7 +697,7 @@ let real_size_known : Map[String, (Int, Int, Int)] = {
   // (raised once, 2026-11-17: the stations' and profiles' sidebars made as nodes, sfdesk places_side_node.mbt: what
   // their old views built as they opened, rows, figures, allowances' chips and marks, made and laid out by the tree)
   "wide place-stations": (1026, 816, 149),
-  "wide place-profiles": (992, 768, 241),
+  "wide place-profiles": (920, 717, 185),
   "wide place-remote": (531, 454, 37),
   "wide place-remote-tabs": (485, 399, 33),
   "wide chat-remote": (1962, 1415, 154),
@@ -864,7 +865,8 @@ let real_size_known : Map[String, (Int, Int, Int)] = {
   "wide settings-profile-quota-kinds": (820, 609, 124),
   "wide settings-profile-lower": (820, 609, 124),
   "wide settings-profile-login": (820, 609, 124),
-  "wide settings-profile-login-failed": (1353, 890, 89),
+  // Budget-raise: settings-profile-login-failed now opens profile:ws1/st1#cc (failed sign-in card and token entry) instead of falling back to the settings root
+  "wide settings-profile-login-failed": (818, 607, 122),
   "wide settings-profile-quota-failed": (820, 609, 124),
   "phone settings-profile-verify": (730, 485, 79),
   "wide settings-profile-verify": (765, 587, 124),

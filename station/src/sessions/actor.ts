@@ -22,7 +22,7 @@ import { log } from "../ops/log.ts";
 import { Said, tr, stationLang } from "../ops/i18n.ts";
 import { failureOf, modelLimitOf, runtimeKind, runtimeLabel, type RuntimeKind } from "../agents/runtime.ts";
 import { CommandMissing } from "../agents/runner.ts";
-import { type CardChoice, type DeliveryCardState, type Handed, type MessageRow, type PendingMessage, type RunChange } from "../store/rows.ts";
+import { type CardChoice, type DeliveryCardState, type Handed, type MessageRow, type PendingMessage, type RunChange, type SessionRow } from "../store/rows.ts";
 import { PostBlocksUnavailable } from "../store/post-blocks.ts";
 import { WidgetSourcesUnavailable } from "../store/widget-sources.ts";
 import { STATION_AUTHOR, STILLFAIL_SURFACE } from "../store/rows.ts";
@@ -46,13 +46,20 @@ export const timed = (text: string, now: number) => `[Delivered at ${new Date(no
 
 
 /// The reasons a failed turn can be taken up again by a press of its notice's 重试 (`retryFailed`), as a person's reply
-/// would: what failed was the provider's or the connection's, or not said (`other`), and nothing of the person's (an
-/// account's sign-in, its allowance, a refusal) has to change first.
-const AGAIN = ["network", "model", "other", "exited"];
+/// would: what failed was the provider's or the connection's, or not said (`other`).
+const AGAIN = ["network", "model", "model_unsupported", "other", "exited"];
+
+/// The reasons a failed turn can be resumed by a press of its notice's 继续 (`retryFailed`): clearly external limits or
+/// refusals where the person can resume once ready rather than reporting a still.fail bug.
+const CONTINUE = ["rate_limit", "blocked", "denied", "context"];
 
 /// A turn that failed for one of `AGAIN`'s reasons and waits on nothing: its notice offers 重试.
 const failedAgain = (turn: { outcome: string | null; declared: string | null; detail: string | null }) =>
   turn.outcome === "failed" && turn.declared === null && AGAIN.some((reason) => (turn.detail ?? "").startsWith(`${reason}:`));
+
+/// A turn that failed for one of `CONTINUE`'s reasons and waits on nothing: its notice offers 继续.
+const failedContinue = (turn: { outcome: string | null; declared: string | null; detail: string | null }) =>
+  turn.outcome === "failed" && turn.declared === null && CONTINUE.some((reason) => (turn.detail ?? "").startsWith(`${reason}:`));
 
 /// A turn that completed in no state after the station stopped asking it again (`giveUp`): its notice (回复即可继续)
 /// offers 重试 too, as every notice that says a reply goes on does (the user, 2026-11-14).
@@ -62,9 +69,9 @@ const givenUp = (turn: { outcome: string | null; declared: string | null }) => t
 export const cutOffByRestart = (turn: { outcome: string | null; declared: string | null; detail: string | null }) =>
   turn.outcome === "aborted" && turn.declared === null && turn.detail === "other: cut off by restart";
 
-/// A turn its notice's 重试 takes up again.
+/// A turn its notice's 重试 or 继续 takes up again.
 export const retryable = (turn: { outcome: string | null; declared: string | null; detail: string | null }) =>
-  failedAgain(turn) || givenUp(turn) || cutOffByRestart(turn);
+  failedAgain(turn) || failedContinue(turn) || givenUp(turn) || cutOffByRestart(turn);
 
 
 export type TurnFor = { profile: string | null; person: string | null; thread: number | null };
@@ -173,7 +180,7 @@ export type SessionDeps = {
   /// `model`'s own limit there (that model alone passed over on it): the profile left and the one moved to, when it moved,
   /// `{ retry, credit: true }` when a billed-per-use key should wait and retry before failing over,
   /// or `{ paused: "session_cap", ... }` when only capped accounts remain.
-  spend(key: string, ranOn: string | null, model?: string | null, message?: string): [string, string] | { paused: "session_cap"; profile: string; profileId: string; active: number; cap: number } | { retry: number; credit: true } | null;
+  spend(key: string, ranOn: string | null, model?: string | null, message?: string, reason?: string, tried?: readonly string[]): [string, string] | { paused: "session_cap"; profile: string; profileId: string; active: number; cap: number } | { retry: number; credit: true } | null;
   /// A turn completed on session `key`: clears transient credit-failure strikes on its profile.
   turnSucceeded?(key: string): void;
   /// When session `key`'s profile, its allowance run out, is expected to run again (absent: in an hour).
@@ -190,6 +197,8 @@ export type SessionDeps = {
   /// Its processes of `runtime` on `ranOn` (null: its own profile) kept missing the station's tools (FB-66): the profile
   /// left and the one taken when it moved to another, else null (its chat told why, hub.ts `toolsUnreachable`).
   toolsUnreachable?(key: string, ranOn: string | null, runtime: string): Promise<[string, string] | null> | [string, string] | null;
+  /// Posts a one-time notice in `key`'s chat when its subscription profile enters overage-credit spending.
+  noteOverageCredits?(key: string, knownRow?: SessionRow | null): Promise<void> | void;
   mcpUrl(): string;
   /// How many requests session `key`'s token made of the agents' MCP endpoint (mcp.ts `heard`); absent where unknown.
   toolsHeard?(key: string): number;
@@ -336,20 +345,22 @@ export type Actor = MbActor;
 /// The station's own words (not the agent's) go to the thread people spoke in last, and are recorded there; one about
 /// a profile (`profile`, its id) is linked to that profile's page, one about a runtime not installed (`runtime`)
 /// offers to install it; one that its run changed keeps how (`change`).
-export async function postNotice(deps: SessionDeps, key: string, text: string, profile: string | null = null, runtime: RuntimeKind | null = null, recorded?: (where: [number, number, string]) => void, change?: RunChange) {
+export async function postNotice(deps: SessionDeps, key: string, text: string, profile: string | null = null, runtime: RuntimeKind | null = null, recorded?: (where: [number, number, string]) => void, change?: RunChange): Promise<boolean> {
   const store = deps.store;
   const latest = store.latestThread(key);
   const chat = latest ? deps.chat(latest.connect) : undefined;
   if (!latest || !chat) {
     log.warn("session", "no thread to post a notice to", { session: key, text });
-    return;
+    return false;
   }
   try {
     const ts = await chat.post({ channel: latest.thread.channel, threadTs: latest.thread.threadTs }, markNotice(text), []);
     const [n] = store.insertMessage({ thread: latest.thread.id, ts, authorKind: STATION_AUTHOR, author: STATION_AUTHOR, text, profile, runtime, attachments: [], quotes: [], declared: null, client: null, card: null, options: null, agentIdentity: null, ...(change !== undefined ? { change } : {}) });
     recorded?.([latest.thread.id, n, ts]);
+    return true;
   } catch (error) {
     log.warn("session", "notice failed", { session: key, error: (error as Error).message });
+    return false;
   }
 }
 /// What the thread people spoke in last ends with, where the station said it: nothing said since (actor.ts `saidLast`).
@@ -571,6 +582,7 @@ export function isNonSessionOpenError(error: unknown): boolean {
 export async function promptFor(deps: SessionDeps, key: string, now: number, handed: string, lost: boolean, stopped: string | null, afresh: string | null, compacted: boolean): Promise<string> {
   const store = deps.store;
   const row = store.getSession(key);
+  await deps.noteOverageCredits?.(key, row);
   // (who it is for looked up once, only where instructions are written out)
   let personAsked: Promise<string> | null = null;
   const person = () => (personAsked ??= row ? personOf(row, deps) : Promise.resolve(""));
@@ -830,10 +842,11 @@ export const codexTooOld = (message: string) => /\bmodel requires a newer versio
 /// left read as a mistake (#4365).
 export function failureNotice(outcome: TurnOutcome): string {
   if (outcome.kind !== "failed") return "";
-  const model = outcome.reason === "rate_limit" ? modelLimitOf(outcome.message) : null;
+  const reason = outcome.reason as string;
+  const model = reason === "rate_limit" ? modelLimitOf(outcome.message) : null;
   if (model !== null) return `⚠️ ${withSaid(t("station.notice.modelLimit", { model }), outcome.message)}`;
-  const key = outcome.reason === "rate_limit" ? "rateLimit" : outcome.reason === "other" ? "failed" : outcome.reason;
-  const why = outcome.reason === "model" || outcome.reason === "other" ? firstLine(outcome.message) : "";
+  const key = reason === "rate_limit" ? "rateLimit" : reason === "other" ? "failed" : reason === "model_unsupported" ? "model" : reason;
+  const why = reason === "model" || reason === "model_unsupported" || reason === "other" ? firstLine(outcome.message) : "";
   return `⚠️ ${withSaid(why === "" ? t(`station.notice.${key}`) : t(`station.notice.${key}Why`, { why }), outcome.message)}`;
 }
 
@@ -878,7 +891,8 @@ export function compactFailedNotice(outcome: TurnOutcome & { kind: "failed" }): 
 }
 
 /// A failure's reason in a few words, after what failed ("Couldn't compact the context: …").
-const failureWords = (reason: FailureReason) => t(`station.failure.${reason === "rate_limit" ? "rateLimit" : reason}`);
+const failureWords = (reason: FailureReason | "model_unsupported") =>
+  t(`station.failure.${reason === "rate_limit" ? "rateLimit" : reason === "model_unsupported" ? "model" : reason}`);
 
 /// Why its agent could not start, as its chat is told it: the station's own words as they are (`Said`); else what the
 /// error means where that is the account, the provider or the network, and otherwise only that it could not.

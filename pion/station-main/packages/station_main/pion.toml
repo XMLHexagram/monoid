@@ -9,6 +9,7 @@ builders_core = { workspace = true }
 builders_replica = { workspace = true }
 crypto = { workspace = true }
 form = { workspace = true }
+front_wire = { workspace = true }
 host_shim = { workspace = true }
 http1 = { workspace = true }
 js_json = { workspace = true }
@@ -21,6 +22,9 @@ nodepath = { workspace = true }
 parse_acp = { workspace = true }
 parse_claude = { workspace = true }
 parse_codex = { workspace = true }
+parse_cursor = { workspace = true }
+parse_dsh = { workspace = true }
+parse_pi = { workspace = true }
 sql_db = { workspace = true }
 sqlite_ffi = { workspace = true }
 sse = { workspace = true }

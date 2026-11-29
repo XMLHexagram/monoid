@@ -150,7 +150,10 @@ test("W10-0 cache-key isolation and pion-station-main.yml paths dispatch (4 chec
   //     keeps pion-reader unchanged, and matches pion-station-main.yml paths.
   for (const file of [
     "client/i18n/catalog/zh/station.json",
+    "client/i18n/catalog/zh-TW/station.json",
     "client/i18n/catalog/en/station.json",
+    "client/i18n/catalog/ja/station.json",
+    "client/i18n/catalog/ko/station.json",
     "client/i18n/brand.ts",
   ]) {
     assert.ok(treeHasFile(baseTree, file), `expected ${file} in checkout`);
@@ -341,6 +344,7 @@ test("scripts/check.sh Pion static guards reject negative mutations and allow co
   copy("scripts/mesh-base.ts");
   put("scripts/agents-paths.ts", "process.exit(0);\n");
   put("scripts/features-check.ts", "process.exit(0);\n");
+  put("scripts/front-generation.ts", "process.exit(0);\n");
   put("pion/station-main/packages/station_main/src/main.pion", "pub fn ok() -> Int { 1 }\n");
 
   const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, encoding: "utf8" });

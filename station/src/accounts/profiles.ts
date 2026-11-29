@@ -32,6 +32,9 @@ export type ProfileCheck = {
   decision?: Capability;
   /// The subscription tier as reported by its login; absent when the runtime does not say.
   plan?: string;
+  /// The plan (lower case) its `models` were read under, where a subscription's allowance or login named one: an
+  /// allowance naming another has them read again (accounts/index.ts `tierStale`).
+  modelsPlan?: string;
   /// runtime → model → reasoning levels, as the runtime reports them.
   modelEfforts?: Record<string, Record<string, string[]>>;
   /// runtime → model → its own reasoning level, where the runtime says one.
@@ -78,6 +81,9 @@ export type ProfileQuota = {
   extraUsage?: boolean;
   detail: string | null;
   checkedAt: number;
+  /// Its windows are what Claude Code told as a turn ran (`rate_limit_event`: a `claude setup-token` login's, which
+  /// cannot ask /api/oauth/usage), not read from the provider: when they were last seen. Never on what was read.
+  seenAt?: number;
   /// Asked with a login that turned out to be over: its profile's check is updated. Not kept in the allowance.
   signedOut?: boolean;
   /// Asked and not answered: the provider was not reached, gave no answer in time, or was itself in trouble (429, a
@@ -521,7 +527,7 @@ async function profileToken(o: CheckOptions, urls: Urls, lang: Lang): Promise<{ 
   }
 }
 
-async function claudeModels(urls: Urls, token: string, version: string | null = null): Promise<{ models: string[] | null; status: number | null }> {
+export async function claudeModels(urls: Urls, token: string, version: string | null = null): Promise<{ models: string[] | null; status: number | null }> {
   try {
     const response = await get(`${urls.anthropic}/v1/models?limit=100`, {
       authorization: `Bearer ${token}`,

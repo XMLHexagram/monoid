@@ -150,7 +150,14 @@ fn retrying(turn : Json) -> Bool {
 fn failed_again(turn : Json) -> Bool {
   str_of(turn.value("outcome")) == Some("failed") &&
   turn.value("declared") is (None | Some(Null)) &&
-  ["network", "model", "other", "exited"].iter().any(r => str_of(turn.value("detail")).unwrap_or("").has_prefix(r + ":"))
+  ["network", "model", "model_unsupported", "other", "exited"].iter().any(r => str_of(turn.value("detail")).unwrap_or("").has_prefix(r + ":"))
+}
+
+///|
+fn failed_continue(turn : Json) -> Bool {
+  str_of(turn.value("outcome")) == Some("failed") &&
+  turn.value("declared") is (None | Some(Null)) &&
+  ["rate_limit", "blocked", "denied", "context"].iter().any(r => str_of(turn.value("detail")).unwrap_or("").has_prefix(r + ":"))
 }
 
 ///|
@@ -193,7 +200,7 @@ fn cut_off_by_restart(turn : Json) -> Bool {
 
 ///|
 fn retryable(turn : Json) -> Bool {
-  failed_again(turn) || given_up(turn) || cut_off_by_restart(turn)
+  failed_again(turn) || failed_continue(turn) || given_up(turn) || cut_off_by_restart(turn)
 }
 
 ///|

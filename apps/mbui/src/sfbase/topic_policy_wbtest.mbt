@@ -1,5 +1,5 @@
 ///|
-test "topic_policy_gen covers all 126 protocol topics and rejects unknown names" {
+test "topic_policy_gen covers all 127 protocol topics and rejects unknown names" {
   let all_topics : Array[String] = [
     "accounts", "workspaces", "workspace", "link", "overview", "sessions", "session", "live", "host", "memory",
     "presets", "profilePace", "stationMove", "net", "way", "threads", "thread", "letters", "chatRows", "slackApp",
@@ -8,7 +8,7 @@ test "topic_policy_gen covers all 126 protocol topics and rejects unknown names"
     "station", "stationPart", "profiles", "profile", "profilesOverview", "connects", "connect", "connectCandidates",
     "chat", "history", "agentCard", "stationNet", "stationDiag", "status", "notices", "connection", "draft",
     "composer", "notify", "chatSearch", "archivedRows", "archive", "search", "stationSearch", "linkPreview",
-    "filePeek", "messagePeek", "newChat", "preset", "otherPresets", "boardDrafts", "shareIn", "pick", "chatJobs",
+    "filePeek", "messagePeek", "chatPeek", "newChat", "preset", "otherPresets", "boardDrafts", "shareIn", "pick", "chatJobs",
     "chatLetters", "chatFeedback", "chatThings", "chatOutline", "chatSubchats", "imageNear", "longJobs",
     "stationUsage", "stationRates", "stationWorkload", "usage", "agentRates", "usageWorkload", "fleet", "stationUpdates", "settings",
     "stationResources", "resources", "job", "drive", "drivePlace", "prefs", "doing", "adbShare", "adbCard", "rigs",
@@ -17,7 +17,7 @@ test "topic_policy_gen covers all 126 protocol topics and rejects unknown names"
     "memberships", "screens", "terminals", "screenCard", "terminalCard", "lockDraft", "lockPrompts", "vaults",
     "vaultItems", "driveTransfers", "driveBrowse", "filesTabs", "downloads", "vaultUses",
   ]
-  assert_eq(all_topics.length(), 126)
+  assert_eq(all_topics.length(), 127)
   let empty = Json::object({})
   for name in all_topics {
     assert_true(topic_policy_known(name, empty))
@@ -95,6 +95,28 @@ test "topic_policy_gen matches lasting, home_lasting, views_kept, chat, and q/qu
     assert_eq(topic_kept_by("stationPart", p, false), 0)
     assert_true(topic_policy_show_kept("stationPart", p, true))
     assert_false(topic_policy_show_kept("stationPart", p, false))
+  }
+
+  // stationMove byParam branches: overview banner (`to: ""`) uses SWR under policy (including when `module` is set),
+  // while interactive target selection (`to != ""`) or missing `to` stays live.
+  let move_overview = Json::object({ "station": Json::string("w1/s1"), "to": Json::string("") })
+  let move_overview_mod = Json::object({ "station": Json::string("w1/s1"), "to": Json::string(""), "module": Json::string("chats") })
+  let move_target = Json::object({ "station": Json::string("w1/s1"), "to": Json::string("w1/s2") })
+  let move_missing = Json::object({ "station": Json::string("w1/s1") })
+  for p in [move_overview, move_overview_mod] {
+    assert_false(topic_policy_sensitive("stationMove", p))
+    assert_eq(topic_policy_keep_by("stationMove", p, true, true), 8)
+    assert_eq(topic_policy_keep_by("stationMove", p, false, true), 0)
+    assert_eq(topic_policy_keep_by("stationMove", p, true, false), 0)
+    assert_true(topic_policy_show_kept_by("stationMove", p, true, true))
+    assert_false(topic_policy_show_kept_by("stationMove", p, false, true))
+    assert_false(topic_policy_show_kept_by("stationMove", p, true, false))
+  }
+  for p in [move_target, move_missing] {
+    for policy in [true, false] {
+      assert_eq(topic_policy_keep_by("stationMove", p, true, policy), 0)
+      assert_false(topic_policy_show_kept_by("stationMove", p, true, policy))
+    }
   }
 
   for name in ["chats", "longJobs", "changelog"] {

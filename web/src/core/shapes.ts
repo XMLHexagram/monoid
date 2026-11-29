@@ -818,6 +818,11 @@ export interface Quota {
 	windows: QuotaWindow[];
 	detail?: string;
 	checkedAt: number;
+	/**
+	 * Its windows are what Claude Code told as a turn ran (a `claude setup-token` login's, which cannot ask its
+	 * provider), not read from the provider: when they were last seen (`time.seenAt`). None: read from the provider.
+	 */
+	seenAt?: number;
 	/** Its times in words, by field (`createdAt`, `lastActiveAt`, …). */
 	time?: Record<string, Stamp>;
 }
@@ -1604,6 +1609,11 @@ export interface Overview {
 	 * older than it: not offered).
 	 */
 	consoleSignIn?: boolean;
+	/**
+	 * A Claude subscription can be signed in with a token pasted from `claude setup-token`. Absent from a station older
+	 * than it: not offered.
+	 */
+	claudeTokenSignIn?: boolean;
 	/** The station's and its runtimes' versions, and whether newer ones are out (none from a station older than them). */
 	updates?: SoftwareVersion[];
 	/** Its agents' processes, in a line. */
@@ -2320,6 +2330,11 @@ export interface NoticeShown {
 	 * while this exact notice can try it again (重试: `session.retry`).
 	 */
 	againSession?: string;
+	/**
+	 * The session whose turn failed for a known external limit, context or refusal (`rate_limit`, `blocked`, `denied`,
+	 * `context`), while this exact notice can resume it now (继续: `session.retry`).
+	 */
+	continueSession?: string;
 	/**
 	 * One about a profile: where in `words` (UTF-16 units) what went wrong begins, after its ：: the link to that
 	 * profile's page. Absent otherwise.
