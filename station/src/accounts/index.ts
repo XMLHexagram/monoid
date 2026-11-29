@@ -57,7 +57,7 @@ import { uncheckOutdated } from "./models.ts";
 import { type Bound, LEND_BOUND_MS, claudeOAuthToken, claudeTokenLoginIn } from "./oauth.ts";
 import { checkedClaudeToken, ClaudeTokenRefused, giveClaudeToken } from "./claude-token.ts";
 import { accessKinds, checkProfile, devinAccountFile, devinNotedIn, grokAuthFile, grokEmailIn, keyed, loginCommand, needsKey, type ProfileCheck, type ProfileQuota, runtimesFor, runtimesOf, URLS, type Urls } from "./profiles.ts";
-import { checkQuota, codexUsage, lentCodexUsage, machineUsage } from "./quota.ts";
+import { checkQuota, claudeRateLimitQuota, codexUsage, lentCodexUsage, machineUsage } from "./quota.ts";
 import { claudeResetWith } from "./claude-reset.ts";
 import { DEFAULT_SERVICES, serviceOf, type ServiceRegistry } from "./services.ts";
 import { Refused as Refusal } from "../api/request.ts";
@@ -282,6 +282,9 @@ export class Accounts {
   private resetDetailsAsked = new Map<string, { at: number; count: number }>();
   /// A quota read started before a Codex sign-in must not replace the new login's status.
   private loginGeneration = new Map<string, number>();
+  /// The login generation an allowance its turns told (`seenAt`: claudeRateLimit) was told of, where not the first: a
+  /// question that cannot read it leaves it standing until that login is replaced.
+  #toldBy = new Map<string, number>();
   /// The last changed borrowed login whose app-servers were told to reload it.
   private borrowedLogin = new Map<string, string | null>();
   /// Logins a runtime was refused on and a recheck found over (FB-44), with what is said and the allowance's `checkedAt`
@@ -1918,6 +1921,41 @@ export class Accounts {
     this.background.spawn(() => this.refreshQuota(profile.id));
   }
 
+  /// What `claude -p` told of its account's allowance as a turn on profile `id` ran (its `rate_limit_event`'s
+  /// `rate_limit_info`, agents/claude.ts): the allowance of a local login that cannot ask it (`claude setup-token`'s,
+  /// claude-token.ts), kept as read now. Any other login's is asked as ever (/api/oauth/usage says more: a model's own
+  /// week, the resets), and a borrowed one's is its host's.
+  async claudeRateLimit(id: string, info: Json): Promise<void> {
+    const profile = this.profile(id);
+    if (!profile || profile.enabled === false || profile.runtime !== "claude" || accessKind(profile) !== "subscription" || profile.machine === true || borrowed(profile)) return;
+    const generation = this.loginGeneration.get(id) ?? 0;
+    if (!(await claudeTokenLoginIn(profile.home).catch(() => false))) return;
+    if ((this.loginGeneration.get(id) ?? 0) !== generation || this.profile(id) === undefined) return;
+    const before = this.quotas.get(id);
+    // (one the provider restricted stays so until signed in anew or checked by hand: blockRestricted)
+    if (before?.restricted === true) return;
+    const told = claudeRateLimitQuota(info, this.#told(id, generation) ?? null);
+    if (told === null) return;
+    const now = this.background.now();
+    const read = { ...told, checkedAt: now, seenAt: now };
+    this.quotas.set(id, read);
+    this.#keepQuota(id, read);
+    this.#toldBy.set(id, generation);
+    this.quotaUnanswered.delete(id);
+    this.changed();
+    // Its copies on other stations told at once where it can be used no longer or again; a window's use otherwise
+    // reaches them with their next round.
+    const full = (q: ProfileQuota | undefined) => q?.state === "ok" && q.windows.some((w) => w.usedPercent >= 100);
+    if (before?.state !== "ok" || full(before) !== full(read)) this.deps.shared?.statusUpdated?.(id);
+  }
+
+  /// The allowance profile `id`'s turns told (`seenAt`), of its login now (`generation`); none where it stands on what
+  /// was read of the provider, or was told of a login before (one kept from the last run is of the first).
+  #told(id: string, generation: number): ProfileQuota | undefined {
+    const q = this.quotas.get(id);
+    return q?.state === "ok" && typeof q.seenAt === "number" && (this.#toldBy.get(id) ?? 0) === generation ? q : undefined;
+  }
+
   /// POST /profiles/:id/quota: a profile's allowance asked again (unless a question is on its way already: then the
   /// last one).
   refreshQuota(id: string): Promise<ProfileQuota | null> {
@@ -2025,6 +2063,13 @@ export class Accounts {
     if (stands && existing?.state === "blocked" && existing.restricted === true) return existing;
     const { signedOut, unanswered, recheck, ...asked } = await this.quotaFn(profile);
     if ((this.loginGeneration.get(id) ?? 0) !== generation) return this.quotas.get(id) ?? null;
+    // A login whose allowance cannot be asked (`claude setup-token`'s) keeps what its turns told of it (claudeRateLimit)
+    // until it is signed in anew: never `unsupported` again over it.
+    const told = this.#told(id, generation);
+    if (asked.state === "unsupported" && profile.runtime === "claude" && told !== undefined) {
+      this.quotaUnanswered.delete(id);
+      return told;
+    }
     // No answer (the provider not reached, or in trouble itself) says nothing of the allowance: the one read before
     // stands, with when it was read, till an answer comes or it is too old to show. One such miss took every Claude
     // account's allowance and resets off their pages for a round (2026-11-11). Asked again each round as ever: what

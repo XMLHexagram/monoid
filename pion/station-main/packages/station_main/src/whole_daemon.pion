@@ -2412,6 +2412,10 @@ struct WholeRuntimeState {
   quota_generations : Map[String, Int64]
   quota_req_seq : Map[String, Int64]
   quota_applied_seq : Map[String, Int64]
+  /// Claude logins whose allowance only their turns tell (`claude setup-token`'s: `live_claude_rate_limit`), by the
+  /// login generation (`quota_generations`) it was last told under (none: 0): a read that cannot ask it leaves a told
+  /// quota (`seenAt`) standing until signed in anew.
+  claude_told_by : Map[String, Int64]
   claude_refresh_inflight : Map[String, Array[Int64]]
   browser : station_whole::BrowserOsManager
   dsb : station_whole::DeviceScreenBrowserRuntime
@@ -10309,6 +10313,7 @@ pub fn run_whole_daemon(argv : Array[String], world : World) -> Int {
         quota_generations: Map::new(),
         quota_req_seq: Map::new(),
         quota_applied_seq: Map::new(),
+        claude_told_by: Map::new(),
         claude_refresh_inflight: Map::new(),
         browser: browser,
         dsb: dsb,
@@ -10363,6 +10368,9 @@ pub fn run_whole_daemon(argv : Array[String], world : World) -> Int {
         station_marks: station_marks,
         marks_write_seq: 0,
       }
+      live_runners.set_rate_limit(
+        Some(fn(pid : String, info : base_codec::Json) -> Unit { live_claude_rate_limit(ctx, st_made, pid, info) }),
+      )
       core.api.hooks.resolved_update_channel = Some(fn() -> String {
         resolve_station_update_channel(ctx.config_file.raw(), ctx.ops_fs, ctx.args.app, ctx.sep)
       })

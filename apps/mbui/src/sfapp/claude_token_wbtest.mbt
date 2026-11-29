@@ -71,7 +71,7 @@ test "a subscription's sign-in card offers a pasted token beside the manual comm
   t.run_for(@ui.move_most_ms)
   assert_true(t.find("claude setup-token") is Some(_))
   assert_true(t.find(token_placeholder) is Some(_))
-  assert_true(t.find("令牌约一年有效，到期后再运行一次命令，粘贴新的令牌。用令牌登录的账号无法显示额度，也不能重置额度；改用浏览器登录可查看额度。") is Some(_))
+  assert_true(t.find("令牌约一年有效，到期后再运行一次命令，粘贴新的令牌。用令牌登录的账号在对话后才显示 5 小时和每周额度，不能手动刷新或重置额度；改用浏览器登录可查看完整额度。") is Some(_))
   assert_true(t.find("如果同一个 Claude 账号也用浏览器登录添加过，两者共用这个账号的订阅额度，只是并发上限各算各的。") is Some(_))
   assert_eq(t.audit().filter(fn(f) { !before.map(aw_plain).contains(aw_plain(f)) }), [])
   t.tap_text(token_placeholder)
@@ -193,5 +193,21 @@ test "the token's steps on a wide screen: no fault the page did not have, nothin
       assert_eq(t.audit().filter(fn(f) { !before.map(aw_plain).contains(aw_plain(f)) }), [], msg="\{mode.0} at \{w}")
       assert_eq(t.squeeze_faults() + t.words_over_now() + t.fixed_outgrown(), [], msg="\{mode.0} at \{w}")
     }
+  }
+}
+
+///|
+test "an allowance its turns told (a token's, which cannot ask it) says when it was last seen under its dials, on every screen; one read says nothing new; one no turn told yet says when it will show" {
+  for w in [1280.0, 390.0] {
+    let (unread, _) = token_page(["settings-claude-token-unread"], "profile:ws1/st1#cc", platform=0, w~)
+    assert_true(unread.find("用 claude setup-token 登录的账号对话后才显示 5 小时和每周额度，改用浏览器登录可查看完整额度") is Some(_), msg="not told yet at \{w}")
+    assert_true(unread.find("8 分钟前对话时看到") is None, msg="not told yet at \{w}")
+    assert_eq(unread.squeeze_faults() + unread.words_over_now() + unread.fixed_outgrown(), [], msg="not told yet at \{w}")
+    let (read, _) = token_page(["settings-claude-token"], "profile:ws1/st1#cc", platform=0, w~)
+    assert_true(read.find("8 分钟前对话时看到") is None, msg="read from its provider at \{w}")
+    let (t, _) = token_page(["settings-claude-token-seen"], "profile:ws1/st1#cc", platform=0, w~)
+    assert_true(t.find("8 分钟前对话时看到") is Some(_), msg="told by its turns at \{w}")
+    assert_true(t.find("5 小时") is Some(_), msg="its dials at \{w}")
+    assert_eq(t.squeeze_faults() + t.words_over_now() + t.fixed_outgrown(), [], msg="at \{w}")
   }
 }

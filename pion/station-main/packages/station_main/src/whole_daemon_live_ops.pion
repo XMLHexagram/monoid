@@ -588,6 +588,9 @@ pub fn trigger_post_login_profile_quota(ctx : DaemonCtx, st : WholeRuntimeState,
     lock_proof: None,
   }
   if rt == "claude" && live_claude_token_login_of(ctx, entry, profile_id) {
+    if live_claude_told_standing(st, profile_id) is Some(_) {
+      return
+    }
     let q = station_whole::make_quota_json("unsupported", [], Some(station_ops::tr(station_ops::Lang::En, "station.quota.claudeTokenUnsupported")), host_shim::wall_ms())
     match live_save_quota_or_err(st, profile_id, q, host_shim::wall_ms(), req_seq) {
       Ok(_) => ()
@@ -1412,6 +1415,47 @@ pub fn live_after_sign_in(ctx : DaemonCtx, st : WholeRuntimeState, pid : String)
   trigger_post_login_profile_quota(ctx, st, pid)
 }
 
+/// The quota a Claude profile's turns told of the login still current: what a read that cannot ask it
+/// (`unsupported`) leaves standing (Node `askQuota`).
+fn live_claude_told_standing(st : WholeRuntimeState, pid : String) -> Option[base_codec::Json] {
+  let stored = station_whole::load_profile_quota_sql(st.core.store, pid)
+  let generation = match st.quota_generations.get(pid) { Some(g) => g, None => 0L }
+  if station_whole::claude_told_quota_stands(stored, st.claude_told_by.get(pid), generation) {
+    stored
+  } else {
+    None
+  }
+}
+
+/// What `claude -p` told of its account's allowance as a turn on profile `pid` ran (its `rate_limit_event`'s
+/// `rate_limit_info`): the allowance of a local login that cannot ask it (`claude setup-token`'s), kept as read now
+/// (Node `claudeRateLimit`). Any other login's is asked as ever, and a borrowed one's is its host's.
+pub fn live_claude_rate_limit(ctx : DaemonCtx, st : WholeRuntimeState, pid : String, info : base_codec::Json) -> Unit {
+  let entry = match live_find_profile_by_id(ctx.config_file.raw(), pid) {
+    Some(e) => e
+    None => return
+  }
+  let creds = fn() -> Option[String] {
+    live_read_cred_file_capped(nodepath::join(ctx.sep, [live_profile_home_path(ctx, entry, pid), ".credentials.json"]))
+  }
+  if !station_whole::claude_rate_limit_told_here(entry, creds) {
+    return
+  }
+  let generation = match st.quota_generations.get(pid) { Some(g) => g, None => 0L }
+  let told_by = match st.claude_told_by.get(pid) { Some(g) => g, None => 0L }
+  let now_w = host_shim::wall_ms()
+  let told = match station_whole::claude_rate_limit_kept(info, station_whole::load_profile_quota_sql(st.core.store, pid), told_by == generation, now_w) {
+    Some(q) => q
+    None => return
+  }
+  // (a newer sequence: a read of it still on its way answers with this one, live_can_apply_quota_seq)
+  let req_seq = live_next_quota_seq(st, pid)
+  match live_save_quota_or_err(st, pid, told, now_w, req_seq) {
+    Ok(_) => st.claude_told_by.set(pid, generation)
+    Err(_) => ()
+  }
+}
+
 /// Start the non-blocking token check of `POST /profiles/claude-token` (`give_to == None`) or
 /// `POST /profiles/:id/login-token` (`Some(entry)`): everything that needs no network is refused first.
 fn live_start_claude_token_check(
@@ -1606,6 +1650,10 @@ pub fn try_intercept_async_accounts_op(
       }
       // A token `claude setup-token` made may not read the account's allowance: not asked.
       if live_claude_token_login_of(ctx, entry, id) {
+        match live_claude_told_standing(st, id) {
+          Some(told) => return Some(Err(station_api::json_ok(told)))
+          None => ()
+        }
         let q = station_whole::make_quota_json("unsupported", [], Some(station_ops::tr(ops_lang, "station.quota.claudeTokenUnsupported")), now_w)
         match live_save_quota_or_err(st, id, q, now_w, req_seq) {
           Ok(_) => return Some(Err(station_api::json_ok(q)))
@@ -2876,6 +2924,10 @@ fn complete_async_admin_op(
               // A token with no leave to read the account (`claude setup-token`'s, asked of before it was known for one):
               // not refused, its allowance is only not told.
               if provider_kind == "claude" && station_whole::claude_usage_scope_insufficient(status, text) {
+                match live_claude_told_standing(st, profile_id) {
+                  Some(told) => return Some(finish_idem_claim(st, state, station_api::json_ok(told)))
+                  None => ()
+                }
                 let q = station_whole::make_quota_json("unsupported", [], Some(station_ops::tr(ops_lang, "station.quota.claudeTokenUnsupported")), now_w)
                 return Some(finish_idem_claim(st, state, match live_save_quota_or_err(st, profile_id, q, now_w, req_seq) {
                   Ok(_) => station_api::json_ok(q)

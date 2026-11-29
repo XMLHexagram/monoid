@@ -2,7 +2,8 @@
 // Anthropic lists models for it, kept as its login in Claude Code's own form with no refresh token and a year's end, the
 // login before (its sign-in under way, its account, its being found over) gone with it; its allowance, which it may not
 // read, said not told rather than refused, here and on a station borrowing it; handed out and lent as any login, its
-// refusal at the end the refusal of a login with nothing to renew it with.
+// refusal at the end the refusal of a login with nothing to renew it with. What its turns tell of its allowance
+// (`claude -p`'s `rate_limit_event`) is its allowance, until it is signed in anew.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -12,8 +13,8 @@ import { checkConfig } from "../src/accounts/check.ts";
 import { checkedClaudeToken, claudeTokenOf, ClaudeTokenRefused } from "../src/accounts/claude-token.ts";
 import { CLAUDE_TOKEN_LIFE_MS, claudeOAuthToken, claudeTokenLogin, saveClaudeToken } from "../src/accounts/oauth.ts";
 import { RenewRefused } from "../src/accounts/console.ts";
-import { URLS, type ProfileQuota } from "../src/accounts/profiles.ts";
-import { claudeUsage, claudeWithRefresh } from "../src/accounts/quota.ts";
+import { URLS, type ProfileQuota, type QuotaWindow } from "../src/accounts/profiles.ts";
+import { claudeRateLimitQuota, claudeUsage, claudeWithRefresh } from "../src/accounts/quota.ts";
 import { routes } from "../src/api/routes/accounts.ts";
 import type { Request } from "../src/api/request.ts";
 import { ConfigFile } from "../src/ops/config.ts";
@@ -23,6 +24,20 @@ import { exe, fakeLogin, provider, script, temp, upon } from "./accounts-fakes.t
 const TOKEN = "sk-ant-oat01-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA_bbbb-cccc";
 const OTHER = "sk-ant-oat01-ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ_yyyy-xxxx";
 const owner = { sub: "sub-owner", email: "owner@example.com", name: "", role: "owner", workspace: "ws", device: "d" };
+
+/// What Claude Code 2.1.332 told of the account's allowance as a turn ran, as it wrote it (its `rate_limit_event`).
+const RATE_LIMIT = {
+  status: "allowed",
+  resetsAt: 1795960200,
+  rateLimitType: "five_hour",
+  overageStatus: "rejected",
+  overageDisabledReason: "org_level_disabled",
+  isUsingOverage: false,
+  unifiedWindows: {
+    five_hour: { utilization: 0.08, resetsAt: 1795960200, status: "allowed" },
+    seven_day: { utilization: 0.17, resetsAt: 1796313600, status: "allowed" },
+  },
+};
 
 const creds = (home: string) => JSON.parse(readFileSync(join(home, ".credentials.json"), "utf8"));
 
@@ -35,7 +50,7 @@ async function anthropic(models: () => number) {
   });
 }
 
-function rig(o: { profiles?: unknown[]; anthropic: string; quota?: AccountsDeps["quota"]; shared?: AccountsDeps["shared"]; resetQuota?: AccountsDeps["resetQuota"] }) {
+function rig(o: { profiles?: unknown[]; anthropic: string; quota?: AccountsDeps["quota"]; shared?: AccountsDeps["shared"]; resetQuota?: AccountsDeps["resetQuota"]; store?: Store }) {
   const data = temp("setup-token");
   writeFileSync(join(data, "config.json"), JSON.stringify({ profiles: o.profiles ?? [], connects: [] }));
   const config = new ConfigFile(data);
@@ -45,7 +60,7 @@ function rig(o: { profiles?: unknown[]; anthropic: string; quota?: AccountsDeps[
   let recheck: ((id: string, force?: boolean) => Promise<unknown>) | undefined;
   const accounts = new Accounts({
     data,
-    store: Store.open(":memory:", null),
+    store: o.store ?? Store.open(":memory:", null),
     config,
     loginCommands: { claude: exe(fake), codex: exe(fake) },
     machine: null,
@@ -191,7 +206,7 @@ describe("a Claude subscription on a setup token", { concurrency: true }, () => 
       const home = temp("token-quota");
       await saveClaudeToken(home, TOKEN, Date.now(), "zh");
       const q = await claudeWithRefresh({}, home, { ...URLS, anthropic: p.base, claudeToken: p.base }, "zh");
-      assert.deepEqual([q.state, q.detail, q.signedOut], ["unsupported", "用 claude setup-token 登录的账号无法显示额度，改用浏览器登录可查看额度", undefined]);
+      assert.deepEqual([q.state, q.detail, q.signedOut], ["unsupported", "用 claude setup-token 登录的账号对话后才显示 5 小时和每周额度，改用浏览器登录可查看完整额度", undefined]);
       assert.equal(p.asked.length, 0, "not asked");
       const asked = await claudeUsage(p.base, TOKEN, "zh");
       assert.deepEqual([asked.state, asked.signedOut], ["unsupported", undefined]);
@@ -234,6 +249,133 @@ describe("a Claude subscription on a setup token", { concurrency: true }, () => 
       await saveClaudeToken(join(r.data, "homes", "cc"), TOKEN, Date.now(), "zh");
       const [status, body] = await r.call("POST", "/profiles/cc/reset-quota", {}, { "idempotency-key": "k1" });
       assert.deepEqual([status, body.error], [409, "用 claude setup-token 登录的账号无法重置额度"]);
+    } finally {
+      await r.close();
+      await p.close();
+    }
+  });
+
+  test("what a turn tells of the allowance is read as /usage reads it: fractions as percents, seconds as ms, a refused window used up, extra usage only where it says", () => {
+    const told = claudeRateLimitQuota(RATE_LIMIT, null)!;
+    assert.deepEqual(told, {
+      state: "ok",
+      windows: [
+        { label: "5 小时", usedPercent: 8, resetsAt: 1795960200_000, minutes: 300 },
+        { label: "每周", usedPercent: 17, resetsAt: 1796313600_000, minutes: 10080 },
+      ],
+      detail: null,
+      checkedAt: 0,
+      extraUsage: false,
+    });
+    // One window told: the other as told before; out of range, clamped; with extra usage in use.
+    const five = { status: "allowed", rateLimitType: "five_hour", isUsingOverage: true, unifiedWindows: { five_hour: { utilization: 1.3, resetsAt: 1795970000, status: "allowed" } } };
+    const one = claudeRateLimitQuota(five, { ...told, seenAt: 1 })!;
+    assert.deepEqual(one.windows.map((w: QuotaWindow) => [w.label, w.usedPercent, w.resetsAt]), [["5 小时", 100, 1795970000_000], ["每周", 17, 1796313600_000]]);
+    assert.equal(one.extraUsage, true);
+    assert.equal(claudeRateLimitQuota({ status: "allowed", rateLimitType: "five_hour", utilization: 0.2 }, { ...told, seenAt: 1 })!.extraUsage, false, "nothing said of extra usage: as told before");
+    // What was read of /api/oauth/usage is apart: never taken into what a turn tells.
+    const read: ProfileQuota = { ...told, windows: [...told.windows, { label: "每周 · Opus", usedPercent: 40, resetsAt: null, minutes: 10080 }], scoped: [{ label: "每周 · Fable", usedPercent: 5, resetsAt: null, scope: "Fable" }], extraUsage: true };
+    const apart = claudeRateLimitQuota({ status: "allowed", rateLimitType: "five_hour", utilization: 0.2 }, read)!;
+    assert.deepEqual([apart.windows.map((w) => w.label), apart.scoped, apart.extraUsage, apart.seenAt], [["5 小时"], undefined, undefined, undefined]);
+    // A Claude Code from before `unifiedWindows`: the window it names, as it says it.
+    const old = claudeRateLimitQuota({ status: "allowed_warning", rateLimitType: "seven_day", utilization: 0.915, resetsAt: 1796313600 }, null)!;
+    assert.deepEqual(old.windows, [{ label: "每周", usedPercent: 92, resetsAt: 1796313600_000, minutes: 10080 }]);
+    assert.equal("extraUsage" in old, false, "nothing said of extra usage: none made up");
+    // Refused: the window it names used up, though its fraction said less; one with no fraction refused is used up too.
+    assert.deepEqual(claudeRateLimitQuota({ ...RATE_LIMIT, status: "rejected" }, null)!.windows.map((w: QuotaWindow) => w.usedPercent), [100, 17]);
+    assert.deepEqual(claudeRateLimitQuota({ status: "rejected", rateLimitType: "five_hour", resetsAt: 1795960200 }, null)!.windows, [{ label: "5 小时", usedPercent: 100, resetsAt: 1795960200_000, minutes: 300 }]);
+    // Nothing it can be read for: no allowance made of it.
+    for (const info of [null, "x", [], {}, { status: "allowed" }, { unifiedWindows: { five_hour: { resetsAt: 1 } } }, { unifiedWindows: { constructor: { utilization: 0.5 }, toString: { utilization: 0.5 } } }, { rateLimitType: "overage", utilization: 0.5 }]) {
+      assert.equal(claudeRateLimitQuota(info, told), null, JSON.stringify(info));
+    }
+  });
+
+  test("its allowance is what its turns told, never not told again over it, until it is signed in anew; kept across a start; its copies told where it runs out", async () => {
+    const p = await anthropic(() => 200);
+    const store = Store.open(":memory:", null);
+    let told = 0;
+    const shared = { status: async () => null, view: () => null, hostName: () => null, statusUpdated: () => { told++; } } as any;
+    const profiles = [{ id: "cc", runtime: "claude", home: "homes/cc", access: { kind: "subscription" } }];
+    const quota = (profile: { home: string }) => claudeWithRefresh({}, profile.home, { ...URLS, anthropic: p.base, claudeToken: p.base }, "zh");
+    try {
+      const r = rig({ anthropic: p.base, profiles, quota: quota as any, shared, store });
+      try {
+        await saveClaudeToken(join(r.data, "homes", "cc"), TOKEN, Date.now(), "zh");
+        assert.equal((await r.accounts.refreshQuota("cc"))?.state, "unsupported", "before a turn: not told");
+        await r.accounts.claudeRateLimit("cc", RATE_LIMIT);
+        const first = r.accounts.health("cc").quota!;
+        assert.deepEqual([first.state, first.windows.map((w: QuotaWindow) => w.usedPercent), first.extraUsage, first.detail], ["ok", [8, 17], false, null]);
+        assert.equal(first.seenAt, first.checkedAt, "said to be what its turns told, and when it was last seen");
+        assert.equal(told, 1, "its copies told it can be read now");
+        // Asked again, by a round or a person: what was told stands, as it was.
+        assert.equal(await r.accounts.refreshQuota("cc"), first);
+        assert.equal(await r.accounts.askedQuota("cc"), first);
+        r.accounts.refreshQuotas(true);
+        await r.accounts.refreshQuota("cc");
+        assert.equal(r.accounts.health("cc").quota, first);
+        assert.equal(p.asked.filter((a) => a.url.startsWith("/api/oauth/usage")).length, 0, "its allowance never asked of Anthropic");
+        // A window told again: the other kept; used up, its copies told; less, told again.
+        await r.accounts.claudeRateLimit("cc", { status: "allowed", rateLimitType: "five_hour", unifiedWindows: { five_hour: { utilization: 0.5, resetsAt: 1795960200, status: "allowed" } } });
+        assert.deepEqual(r.accounts.health("cc").quota!.windows.map((w: QuotaWindow) => w.usedPercent), [50, 17]);
+        assert.equal(told, 1, "a window's use alone reaches its copies with their round");
+        await r.accounts.claudeRateLimit("cc", { ...RATE_LIMIT, status: "rejected" });
+        assert.deepEqual(r.accounts.health("cc").quota!.windows.map((w: QuotaWindow) => w.usedPercent), [100, 17]);
+        assert.equal(told, 2, "run out: its copies told at once");
+        await r.accounts.claudeRateLimit("cc", RATE_LIMIT);
+        assert.equal(told, 3, "good again: told at once");
+        await r.accounts.claudeRateLimit("cc", { status: "allowed" });
+        assert.deepEqual(r.accounts.health("cc").quota!.windows.map((w: QuotaWindow) => w.usedPercent), [8, 17], "a frame naming no window changes nothing");
+      } finally {
+        await r.close();
+      }
+      // Started again: what its turns told stands through the next round, as before.
+      const again = rig({ anthropic: p.base, profiles, quota: quota as any, shared, store });
+      try {
+        await saveClaudeToken(join(again.data, "homes", "cc"), TOKEN, Date.now(), "zh");
+        assert.deepEqual(again.accounts.health("cc").quota!.windows.map((w: QuotaWindow) => w.usedPercent), [8, 17]);
+        assert.deepEqual((await again.accounts.refreshQuota("cc"))?.windows.map((w: QuotaWindow) => w.usedPercent), [8, 17]);
+        // Signed in anew with another token: what the one before told is not its allowance.
+        assert.equal((await again.call("POST", "/profiles/cc/login-token", { token: OTHER }))[0], 200);
+        await upon((wake) => again.accounts.onChange(wake), () => again.accounts.health("cc").quota?.state === "unsupported", "not told, till its turns tell it");
+        await again.accounts.claudeRateLimit("cc", { status: "allowed", rateLimitType: "seven_day", unifiedWindows: { seven_day: { utilization: 0.4, resetsAt: 1796313600, status: "allowed" } } });
+        assert.deepEqual(again.accounts.health("cc").quota!.windows.map((w: QuotaWindow) => [w.label, w.usedPercent]), [["每周", 40]], "nothing of the login before kept");
+      } finally {
+        await again.close();
+      }
+    } finally {
+      await p.close();
+    }
+  });
+
+  test("a login that reads its allowance keeps all it read (a model's week, its resets), whatever its turns tell; a borrowed one's is its host's, the machine's its own", async () => {
+    const p = await anthropic(() => 200);
+    const read: ProfileQuota = {
+      state: "ok",
+      windows: [{ label: "5 小时", usedPercent: 3, resetsAt: 1795960200_000, minutes: 300 }, { label: "每周", usedPercent: 9, resetsAt: 1796313600_000, minutes: 10080 }],
+      scoped: [{ label: "每周 · Fable", usedPercent: 30, resetsAt: 1796313600_000, minutes: 10080, scope: "Fable" }],
+      resets: [{ kind: "five_hour", left: 1 }] as any,
+      resetCount: 1,
+      extraUsage: true,
+      detail: null,
+      checkedAt: 0,
+    };
+    const sub = { runtime: "claude", access: { kind: "subscription" } };
+    const r = rig({
+      anthropic: p.base,
+      profiles: [{ ...sub, id: "oauth", home: "homes/oauth" }, { ...sub, id: "m", home: "homes/m", machine: true }, { ...sub, id: "lent", home: "homes/lent", share: { borrowed: true, host: "h", id: "s" } }, { id: "cx", runtime: "codex", home: "homes/cx", access: { kind: "subscription" } }],
+      quota: async () => ({ ...read }),
+      shared: { status: async () => null, view: () => null, hostName: () => "Host" } as any,
+    });
+    try {
+      const oauth = join(r.data, "homes", "oauth");
+      mkdirSync(oauth, { recursive: true });
+      writeFileSync(join(oauth, ".credentials.json"), JSON.stringify({ claudeAiOauth: { accessToken: "a", refreshToken: "r", expiresAt: Date.now() + 3_600_000, scopes: ["user:inference", "user:profile"] } }));
+      for (const id of ["m", "lent", "cx"]) await saveClaudeToken(join(r.data, "homes", id), TOKEN, Date.now(), "zh");
+      const before = await r.accounts.refreshQuota("oauth");
+      for (const id of ["oauth", "m", "lent", "cx", "none"]) await r.accounts.claudeRateLimit(id, { ...RATE_LIMIT, status: "rejected" });
+      assert.equal(r.accounts.health("oauth").quota, before, "all it read stands");
+      assert.deepEqual(r.accounts.health("oauth").quota, { ...read, checkedAt: before!.checkedAt });
+      for (const id of ["m", "lent", "cx"]) assert.notEqual(r.accounts.health(id).quota?.windows[0]?.usedPercent, 100, id);
     } finally {
       await r.close();
       await p.close();
