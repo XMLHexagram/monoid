@@ -325,6 +325,7 @@ fn select_profile_with_config(
       }
     }
   }
+  let mut had_model_disabled = false
   for entry in raw {
     let id = field(entry, "id")
     let prof_raw = match eligible(entry) { Some(p) => p; None => continue }
@@ -345,7 +346,10 @@ fn select_profile_with_config(
     accounts.set(id, acc_key)
     let health = candidate_health_at(db, id, Some(owner), now_ms, host_unreachable=host_down, account_key=acc_key)
     let prof = live_catalog(db, prof_raw)
-    if (strict || serving_strict || (prof.allowed_models is Some(_))) && !station_drivers::profile_serves_model(prof, model) { continue }
+    if (strict || serving_strict || (prof.allowed_models is Some(_))) && !station_drivers::profile_serves_model(prof, model) {
+      if !strict && (model is None || model == Some("")) && (prof.allowed_models is Some(_)) { had_model_disabled = true }
+      continue
+    }
     let eff_model = match model { Some(m) if m != "" => Some(m); _ => prof.model }
     let eff_model_str = eff_model.unwrap_or("")
     eff_models.set(id, eff_model_str)
@@ -408,6 +412,9 @@ fn select_profile_with_config(
   }
   let loads = fn() -> Map[String, Int] { account_loads(db, cfg, owner.data, active, slots) }
   let of = match ws { Some(id) => id; None => home.unwrap_or("") }
+  if candidates.length() == 0 && had_model_disabled {
+    return Err("no profile has any model enabled; enable a model on a profile first")
+  }
   // (none running it, and asked strictly: the pick says so of those left)
   pick_among(db, owner.data, cfg, of, raw, candidates, runtime, model, strict || serving_first, signals, down, accounts, loads, uncapped=uncapped, admit=admit, soft=sched_actor_soft(owner.failover.sched_signals, of, now_ms), circuits~)
 }

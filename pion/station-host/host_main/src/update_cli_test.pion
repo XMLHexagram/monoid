@@ -30,3 +30,16 @@ test "strip_trailing_nl trims at most one trailing newline" {
   debug_assert(strip_trailing_nl("abc") == "abc", "keeps text without newline")
   debug_assert(strip_trailing_nl("") == "", "keeps empty string")
 }
+
+test "cli_fetch_error_message keeps local/limit/cancel errors off FEED_NETWORK_ERROR" {
+  let u = "https://releases.test/releases/station.json"
+  debug_assert(cli_fetch_error_message(u, "", true) == u + ": cancelled", "cancelled token")
+  debug_assert(cli_fetch_error_message(u, "cancelled", false) == u + ": cancelled", "cancelled error")
+  for local in ["the answer is too large", "unsupported URL", "too many redirects", "the CA file SSL_CERT_FILE or NODE_EXTRA_CA_CERTS names cannot be read"] {
+    let msg = cli_fetch_error_message(u, local, false)
+    debug_assert(msg == u + ": " + local && !msg.ends_with(station_cli::FEED_NETWORK_ERROR), "local stays off network error: " + local)
+  }
+  debug_assert(cli_fetch_error_message(u, "timed out", false) == u + station_cli::FEED_NETWORK_ERROR, "timeout is network error")
+  debug_assert(cli_fetch_error_message(u, "connection refused", false) == u + station_cli::FEED_NETWORK_ERROR, "transport is network error")
+  debug_assert(cli_fetch_error_message(u, "", false) == u + station_cli::FEED_NETWORK_ERROR, "empty error is network error")
+}
