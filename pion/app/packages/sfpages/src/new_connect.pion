@@ -528,9 +528,8 @@ fn nc_platform_node(k : view::View, core : settings::Core, f : NcFlow, view : ()
     if settings::strings(view(), "platforms").contains("weixin") {
       out.push(("weixin", sf::t("web-pages.connect.weixin.name"), sf::t("web-pages.connect.weixin.note")))
     }
-    // (offered only by a station with the Telegram connect, and only while 实验性功能's Telegram is on: the one gate; a
-    // Telegram connect made before is listed and kept whatever it says)
-    if settings::strings(view(), "platforms").contains("telegram") && settings::experimental_on(core, "telegram") {
+    // (offered only by a station with the Telegram connect)
+    if settings::strings(view(), "platforms").contains("telegram") {
       out.push(("telegram", sf::t("web-pages.connect.telegram.name"), sf::t("web-pages.connect.telegram.note")))
     }
     out
@@ -1114,7 +1113,7 @@ fn nc_foot_node(p : view::View, core : settings::Core, f : NcFlow, view : () -> 
           let comma = settings::opt_text(v, "platform") == Some("comma") && settings::strings(v, "platforms").contains("comma")
           let group = settings::opt_text(v, "platform") == Some("group") && settings::strings(v, "platforms").contains("group")
           let weixin = settings::opt_text(v, "platform") == Some("weixin") && settings::strings(v, "platforms").contains("weixin")
-          let telegram = settings::opt_text(v, "platform") == Some("telegram") && settings::strings(v, "platforms").contains("telegram") && settings::experimental_on(core, "telegram")
+          let telegram = settings::opt_text(v, "platform") == Some("telegram") && settings::strings(v, "platforms").contains("telegram")
           nc_go(core, f, if feishu {
             "feishuBind"
           } else if comma {

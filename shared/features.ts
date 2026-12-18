@@ -29,7 +29,6 @@ export const FEATURES = {
   plugins: { stage: "experimental" },
   commaLook: { stage: "experimental", defaultOn: true },
   winTextPolish: { stage: "experimental" },
-  telegram: { stage: "experimental" },
   inbox: { stage: "experimental" },
   remoteWorkspace: { stage: "experimental" },
   agentClickModel: { stage: "experimental" },

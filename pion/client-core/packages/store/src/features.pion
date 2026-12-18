@@ -24,7 +24,6 @@ pub fn features() -> Array[FeatureSpec] {
     FeatureSpec::{ id: "plugins", stage: "experimental", beta_only: false, station: false, default_on: false },
     FeatureSpec::{ id: "commaLook", stage: "experimental", beta_only: false, station: false, default_on: true },
     FeatureSpec::{ id: "winTextPolish", stage: "experimental", beta_only: false, station: false, default_on: false },
-    FeatureSpec::{ id: "telegram", stage: "experimental", beta_only: false, station: false, default_on: false },
     FeatureSpec::{ id: "inbox", stage: "experimental", beta_only: false, station: false, default_on: false },
     FeatureSpec::{ id: "remoteWorkspace", stage: "experimental", beta_only: false, station: false, default_on: false },
     FeatureSpec::{ id: "agentClickModel", stage: "experimental", beta_only: false, station: false, default_on: false },

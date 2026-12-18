@@ -2688,8 +2688,6 @@ let words_keys : String =
 "web-pages.experimental.plugins.title\u{1e}" +
 "web-pages.experimental.remoteWorkspace.description\u{1e}" +
 "web-pages.experimental.remoteWorkspace.title\u{1e}" +
-"web-pages.experimental.telegram.description\u{1e}" +
-"web-pages.experimental.telegram.title\u{1e}" +
 "web-pages.experimental.title\u{1e}" +
 "web-pages.experimental.winTextPolish.description\u{1e}" +
 "web-pages.experimental.winTextPolish.title\u{1e}" +
@@ -4724,8 +4722,6 @@ let en_packed : String =
 "Workspace plugins\u{1e}" +
 "Redesign Remote with a unified Arc sidebar, team and personal folders, one-click organize, a full-page remote picker, standalone sign-in windows, and a mobile floating tab. Turn off to restore the original Remote workbench immediately\u{1e}" +
 "New remote workspace\u{1e}" +
-"Connect to Telegram in Connects › Add, with a bot you create in @BotFather\u{1e}" +
-"Telegram connect\u{1e}" +
 "Experimental features\u{1e}" +
 "Draw text on Windows with 4x unhinted grayscale and polarity-aware gamma (including glass overlays), and default the UI CJK font to Noto Sans SC Variable when unset. Turn off to restore the default immediately\u{1e}" +
 "Enhanced Windows text rendering\u{1e}" +
@@ -6748,8 +6744,6 @@ let ja_packed : String =
 "ワークスペースのプラグイン\u{1e}" +
 "統合 Arc サイドバー、チーム／個人フォルダ、ワンクリック整理、全画面のリモート接続ページ、独立したログインウィンドウ、モバイルのフローティングタブで「リモート」を刷新します。オフにすると元のリモートワークベンチにすぐ戻ります\u{1e}" +
 "新しいリモートワークスペース\u{1e}" +
-"「コネクト › 追加」で、@BotFather で作成したボットを使って Telegram に接続します\u{1e}" +
-"Telegram コネクト\u{1e}" +
 "実験的機能\u{1e}" +
 "Windows で 4 倍のグレースケール アンチエイリアスと極性に応じたガンマ補正で文字を描画し（ガラスのパネルを含む）、画面の中国語フォントを選んでいない場合は Noto Sans SC 可変フォントを自動で使います。オフにするとすぐにシステムの既定に戻ります\u{1e}" +
 "Windows の文字描画を強化\u{1e}" +
@@ -8772,8 +8766,6 @@ let ko_packed : String =
 "워크스페이스 플러그인\u{1e}" +
 "통합 Arc 사이드바, 팀/개인 폴더, 원클릭 정리, 전체 화면 원격 연결 페이지, 독립 로그인 창, 모바일 플로팅 탭으로 「원격」을 새롭게 구성합니다. 끄면 원래 원격 워크벤치로 바로 돌아갑니다\u{1e}" +
 "새 원격 작업 공간\u{1e}" +
-"「연결 › 추가」에서 @BotFather로 만든 봇으로 Telegram에 연결합니다\u{1e}" +
-"Telegram 연결\u{1e}" +
 "실험적 기능\u{1e}" +
 "Windows에서 4배 그레이스케일 안티앨리어싱과 극성별 감마 보정으로 글자를 그리고(유리 패널 포함), 화면 중국어 글꼴을 직접 고르지 않았으면 Noto Sans SC 가변 글꼴을 자동으로 씁니다. 끄면 바로 시스템 기본값으로 돌아갑니다\u{1e}" +
 "Windows 글자 렌더링 향상\u{1e}" +
@@ -10796,8 +10788,6 @@ let zh_packed : String =
 "工作区插件\u{1e}" +
 "以浏览器式工作区重做「远程」：统一单栏侧栏、团队与个人文件夹、一键整理、整页连接远程、登录独立窗，以及手机端浮动浮标；关闭后立即恢复原工作台\u{1e}" +
 "新版远程工作区\u{1e}" +
-"在「连接 › 添加」里用你在 @BotFather 创建的机器人连到 Telegram\u{1e}" +
-"Telegram 连接\u{1e}" +
 "实验性功能\u{1e}" +
 "在 Windows 上以 4 倍灰度抗锯齿与极性 Gamma 校准绘制文字（含玻璃浮层），并在未手选界面中文字体时自动启用思源黑体可变字体；关闭后立即恢复系统默认\u{1e}" +
 "Windows 文字渲染增强\u{1e}" +
@@ -12820,8 +12810,6 @@ let zh_tw_packed : String =
 "工作區外掛\u{1e}" +
 "以瀏覽器式工作區重做「遠端」：統一單欄側欄、團隊與個人資料夾、一鍵整理、整頁連線遠端、登入獨立視窗，以及手機端浮動浮標；關閉後立即恢復原工作台\u{1e}" +
 "新版遠端工作區\u{1e}" +
-"在「連線 › 新增」中用你在 @BotFather 建立的機器人連到 Telegram\u{1e}" +
-"Telegram 連線\u{1e}" +
 "實驗性功能\u{1e}" +
 "在 Windows 上以 4 倍灰階抗鋸齒與極性 Gamma 校準繪製文字（含玻璃浮層），並在未手選介面中文字體時自動啟用思源黑體可變字體；關閉後立即恢復系統預設\u{1e}" +
 "Windows 文字渲染增強\u{1e}" +

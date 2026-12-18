@@ -1429,8 +1429,6 @@
   "web-pages.experimental.commaLook.title": "Comma 风格界面",
   "web-pages.experimental.plugins.description": "在「设置 › 插件」中查看和管理工作区安装的插件，并在对话中审批插件的安装请求",
   "web-pages.experimental.plugins.title": "工作区插件",
-  "web-pages.experimental.telegram.title": "Telegram 连接",
-  "web-pages.experimental.telegram.description": "在「连接 › 添加」里用你在 @BotFather 创建的机器人连到 Telegram",
   "web-pages.experimental.enabledCount": "已开 {n} 项",
   "web-pages.experimental.lead": "尚未打磨完成或仍在探索的新功能，默认关闭且仅在本机生效；遇到问题可随时关闭回退。",
   "web-pages.experimental.winTextPolish.description": "在 Windows 上以 4 倍灰度抗锯齿与极性 Gamma 校准绘制文字（含玻璃浮层），并在未手选界面中文字体时自动启用思源黑体可变字体；关闭后立即恢复系统默认",

@@ -1429,8 +1429,6 @@
   "web-pages.experimental.commaLook.title": "Comma 風格介面",
   "web-pages.experimental.plugins.description": "在「設定 › 外掛」中查看和管理工作區安裝的外掛，並在對話中審批外掛的安裝請求",
   "web-pages.experimental.plugins.title": "工作區外掛",
-  "web-pages.experimental.telegram.title": "Telegram 連線",
-  "web-pages.experimental.telegram.description": "在「連線 › 新增」中用你在 @BotFather 建立的機器人連到 Telegram",
   "web-pages.experimental.enabledCount": "已開 {n} 項",
   "web-pages.experimental.lead": "尚未打磨完成或仍在探索的新功能，預設關閉且僅在本機生效；遇到問題可隨時關閉退回。",
   "web-pages.experimental.winTextPolish.description": "在 Windows 上以 4 倍灰階抗鋸齒與極性 Gamma 校準繪製文字（含玻璃浮層），並在未手選介面中文字體時自動啟用思源黑體可變字體；關閉後立即恢復系統預設",
