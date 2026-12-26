@@ -1455,3 +1455,596 @@ test "floating keys row and portrait foot: drifting short tap still clicks or un
   if long_press_since(r, h_from) { panic("+10px hold triggered LongPress") }
   screen_done(r.t)
 }
+
+///|
+/// A narrow (480 px) sideways or 全屏 phone with the floating keys row visible for `platform` and remote `sid`.
+fn narrow_keys_live(platform : Int, sid : String, full : Bool, fps? : Double) -> ScreenRig {
+  let fps = match fps { Some(v) => v, None => 60.0 }
+  let screen_id = if sid == "" { "browser:tab-1" } else { sid }
+  let r = screen_rig(screen=screen_id, w=480.0, h=390.0, platform=platform)
+  r.t.set_frame_period(1000.0 / fps)
+  if sid == "" {
+    desktop_live(r)
+  } else {
+    simulator_touch_live(r)
+  }
+  let u = r.ui()
+  if full {
+    u.full.set(true)
+    r.t.run_for(ui::move_most_ms)
+    r.tap_label(tr("android-misc.screen.tools"))
+    r.t.run_for(ui::move_most_ms)
+  }
+  r.tap_label(tr("android-misc.screen.keyboard"))
+  foot_keyboard(r, 480.0, 390.0, 200.0)
+  if !(u.keys_over.get() && u.typing.get() && r.t.key_catching() && r.labelled("Esc") is Some(_)) {
+    panic("expected narrow floating keys row platform=\{platform} sid=\{sid} full=\{full}")
+  }
+  r
+}
+
+///|
+test "floating keys row: off-axis 9px up then 90px left still scrolls narrow row across iOS/Android and remote types" {
+  for platform in [1, 2] {
+    for sid in ["", "simulator:ios-1", "android:emu-5554"] {
+      for full in [false, true] {
+        let tag = "platform=\{platform} sid=\{sid} full=\{full}"
+        let r = narrow_keys_live(platform, sid, full)
+        let left = tr("android-misc.screen.key.mouseLeft")
+        let u = r.ui()
+        let (lx, ly) = collections::opt_unwrap(r.labelled(left))
+        let from = r.inputs().length()
+        let h_from = r.t.haptics().length()
+        r.t.press_at(lx, ly)
+        r.t.run_for(30.0)
+        r.t.move_to(lx, ly - 9.0)
+        r.t.run_for(30.0)
+        r.t.move_to(lx - 90.0, ly - 9.0)
+        r.t.run_for(30.0)
+        r.t.release(lx - 90.0, ly - 9.0)
+        r.t.run_for(screen_double_tap_ms)
+        let scrolled = match r.labelled(left) {
+          Some((nx, _)) => nx < lx - 10.0
+          Option::None => true
+        }
+        if !scrolled { panic(tag + " narrow row did not scroll horizontally after 9px up + 90px left") }
+        if u.left_locked.untracked() { panic(tag + " off-axis scroll locked mouseLeft") }
+        if !(r.ptr_xy_since(from).length() == 0) { panic(tag + " off-axis scroll sent pointer input") }
+        if long_press_since(r, h_from) { panic(tag + " off-axis scroll triggered LongPress") }
+        screen_done(r.t)
+      }
+    }
+  }
+}
+
+///|
+/// Settle a test whose 全屏 tools capsule may enter its scheduled fade during `screen_done`'s `cover_slide_ms`.
+fn settle_screen(r : ScreenRig) -> Unit {
+  let u = r.ui()
+  r.t.run_for(ui::cover_slide_ms)
+  to_sheet_rest(r.t)
+  let fade_end = u.tools_active_at.get() + screen_full_tools_fade_after + screen_full_tools_fade_ms
+  if u.tools_fades.get() && fade_end > r.t.time() {
+    r.t.run_for(fade_end - r.t.time())
+  }
+  screen_done(r.t)
+}
+
+///|
+test "floating keys row and portrait foot: slide-out and return within 150ms never clicks, unlocks, or consumes Shift" {
+  // 1. Floating keys row matrix: full in [false, true] x fps in [60, 120, 24, 7] (8/8).
+  for full in [false, true] {
+    for fps in [60.0, 120.0, 24.0, 7.0] {
+      let tag = "full=\{full} fps=\{fps}"
+      // 1a. Unlocked: 0 pointer inputs, remains unlocked.
+      let r = sideways_keys_live(full, fps)
+      let left = tr("android-misc.screen.key.mouseLeft")
+      let u = r.ui()
+      let (lx, ly) = collections::opt_unwrap(r.labelled(left))
+      let from = r.inputs().length()
+      r.t.press_at(lx, ly)
+      r.t.run_for(35.0)
+      r.t.move_to(lx, ly - 9.0)
+      r.t.run_for(35.0)
+      r.t.move_to(lx, ly - 50.0)
+      r.t.run_for(35.0)
+      r.t.move_to(lx, ly)
+      r.t.run_for(35.0)
+      r.t.release(lx, ly)
+      r.t.run_for(screen_double_tap_ms)
+      let got = r.ptr_xy_since(from)
+      if !(got.length() == 0) { panic(tag + " unlocked slide-out/return misfired pointer input: \{got.length()}") }
+      if u.left_locked.untracked() { panic(tag + " unlocked slide-out/return locked mouseLeft") }
+      settle_screen(r)
+
+      // 1b. Already locked: stays locked, 0 pointer inputs.
+      let r = sideways_keys_live(full, fps)
+      let left = tr("android-misc.screen.key.mouseLeft")
+      let u = r.ui()
+      r.hold_label(left)
+      if !(u.left_locked.untracked()) { panic(tag + " failed to lock before slide-out/return") }
+      let (lx, ly) = collections::opt_unwrap(r.labelled(left))
+      let from = r.inputs().length()
+      r.t.press_at(lx, ly)
+      r.t.run_for(35.0)
+      r.t.move_to(lx, ly - 9.0)
+      r.t.run_for(35.0)
+      r.t.move_to(lx, ly - 50.0)
+      r.t.run_for(35.0)
+      r.t.move_to(lx, ly)
+      r.t.run_for(35.0)
+      r.t.release(lx, ly)
+      r.t.run_for(screen_double_tap_ms)
+      let got = r.ptr_xy_since(from)
+      if !(got.length() == 0) { panic(tag + " locked slide-out/return misfired pointer input: \{got.length()}") }
+      if !(u.left_locked.untracked()) { panic(tag + " locked slide-out/return unlocked mouseLeft") }
+      settle_screen(r)
+
+      // 1c. Single-shot Shift armed: stays armed, 0 key or pointer inputs.
+      let r = sideways_keys_live(full, fps)
+      let left = tr("android-misc.screen.key.mouseLeft")
+      let shift = tr("android-misc.screen.key.shift")
+      let u = r.ui()
+      r.tap_label(shift)
+      r.t.draw()
+      if !(u.held.holds(mod_shift)) { panic(tag + " shift not armed") }
+      let (lx, ly) = collections::opt_unwrap(r.labelled(left))
+      let from = r.inputs().length()
+      r.t.press_at(lx, ly)
+      r.t.run_for(35.0)
+      r.t.move_to(lx, ly - 9.0)
+      r.t.run_for(35.0)
+      r.t.move_to(lx, ly - 50.0)
+      r.t.run_for(35.0)
+      r.t.move_to(lx, ly)
+      r.t.run_for(35.0)
+      r.t.release(lx, ly)
+      r.t.run_for(screen_double_tap_ms)
+      if !(r.events_since(from).length() == 0) { panic(tag + " shift slide-out/return emitted input") }
+      if !(u.held.holds(mod_shift)) { panic(tag + " shift slide-out/return consumed Shift") }
+      settle_screen(r)
+    }
+  }
+
+  // 2. Sibling paths without row.claims / host.scrolls claimers (within 150ms):
+  // 2a. Wide non-scrolling landscape row: +50px horizontal onto Esc and back.
+  let r = sideways_keys_live(false, 60.0)
+  let left = tr("android-misc.screen.key.mouseLeft")
+  let u = r.ui()
+  let (lx, ly) = collections::opt_unwrap(r.labelled(left))
+  let from = r.inputs().length()
+  r.t.press_at(lx, ly)
+  r.t.run_for(50.0)
+  r.t.move_to(lx + 50.0, ly)
+  r.t.run_for(50.0)
+  r.t.move_to(lx, ly)
+  r.t.run_for(40.0)
+  r.t.release(lx, ly)
+  r.t.run_for(screen_double_tap_ms)
+  if !(r.ptr_xy_since(from).length() == 0) { panic("wide row +50px horizontal slide-out/return misfired") }
+  if u.left_locked.untracked() { panic("wide row +50px horizontal slide-out/return locked") }
+  screen_done(r.t)
+
+  // 2b. Vertical deadzone (-20px, outside 36px pill but <= 22px row.claims) and back.
+  let r = sideways_keys_live(false, 60.0)
+  let u = r.ui()
+  let (lx, ly) = collections::opt_unwrap(r.labelled(left))
+  let from = r.inputs().length()
+  r.t.press_at(lx, ly)
+  r.t.run_for(50.0)
+  r.t.move_to(lx, ly - 20.0)
+  r.t.run_for(50.0)
+  r.t.move_to(lx, ly)
+  r.t.run_for(40.0)
+  r.t.release(lx, ly)
+  r.t.run_for(screen_double_tap_ms)
+  if !(r.ptr_xy_since(from).length() == 0) { panic("vertical deadzone -20px slide-out/return misfired") }
+  if u.left_locked.untracked() { panic("vertical deadzone -20px slide-out/return locked") }
+  screen_done(r.t)
+
+  // 2c. Portrait foot_round_node (390x844): -50px up and back (unlocked and locked).
+  for locked in [false, true] {
+    let tag = "portrait locked=\{locked}"
+    let r = portrait_foot_live()
+    let u = r.ui()
+    if locked {
+      r.hold_label(left)
+      if !(u.left_locked.untracked()) { panic(tag + " failed to lock") }
+    }
+    let (lx, ly) = collections::opt_unwrap(r.labelled(left))
+    let from = r.inputs().length()
+    r.t.press_at(lx, ly)
+    r.t.run_for(50.0)
+    r.t.move_to(lx, ly - 50.0)
+    r.t.run_for(50.0)
+    r.t.move_to(lx, ly)
+    r.t.run_for(40.0)
+    r.t.release(lx, ly)
+    r.t.run_for(screen_double_tap_ms)
+    if !(r.ptr_xy_since(from).length() == 0) { panic(tag + " slide-out/return misfired") }
+    if !(u.left_locked.untracked() == locked) { panic(tag + " changed left_locked state") }
+    screen_done(r.t)
+  }
+}
+
+///|
+test "floating keys row and floating mouse bar: waiting 450ms still yields to horizontal scroll on simulator/android and afloat_node drag on iOS/Android" {
+  // 1. Narrow 480px floating keys row on simulator/android: wait 450ms then scroll 90px left.
+  for sid in ["simulator:ios-1", "android:emu-5554"] {
+    let r = narrow_keys_live(1, sid, false)
+    let left = tr("android-misc.screen.key.mouseLeft")
+    let u = r.ui()
+    let (lx, ly) = collections::opt_unwrap(r.labelled(left))
+    let from = r.inputs().length()
+    let h_from = r.t.haptics().length()
+    r.t.press_at(lx, ly)
+    r.t.run_for(screen_hold_ms + 50.0)
+    r.t.move_to(lx - 90.0, ly)
+    r.t.run_for(40.0)
+    r.t.release(lx - 90.0, ly)
+    r.t.run_for(screen_double_tap_ms)
+    let scrolled = match r.labelled(left) {
+      Some((nx, _)) => nx < lx - 10.0
+      Option::None => true
+    }
+    if !scrolled { panic(sid + " narrow row did not scroll after 450ms hold") }
+    if u.left_locked.untracked() { panic(sid + " hold locked mouseLeft on lock-disabled screen") }
+    if !(r.ptr_xy_since(from).length() == 0) { panic(sid + " hold+scroll sent pointer input") }
+    if long_press_since(r, h_from) { panic(sid + " hold+scroll triggered LongPress") }
+    screen_done(r.t)
+  }
+
+  // 2. mouse_float_node (afloat_node) on local iOS (1) and Android (2): wait 450ms then drag 40px left.
+  for platform in [1, 2] {
+    let tag = "platform=\{platform}"
+    // 2a. Starting unlocked: locks at 400ms, still drags bar after 450ms, Activate unlocks on first call.
+    let r = mouse_float_live(platform)
+    let left = tr("android-misc.screen.key.mouseLeft")
+    let u = r.ui()
+    let (lx, ly) = collections::opt_unwrap(r.labelled(left))
+    let from = r.inputs().length()
+    r.t.press_at(lx, ly)
+    r.t.run_for(screen_hold_ms + 50.0)
+    if !(u.left_locked.untracked()) { panic(tag + " unlocked hold did not lock at 400ms") }
+    r.t.move_to(lx - 40.0, ly)
+    r.t.run_for(40.0)
+    r.t.release(lx - 40.0, ly)
+    r.t.draw()
+    if !(u.mouse_moved.moved.get().0 < -20.0) {
+      panic(tag + " unlocked afloat_node did not drag after 450ms: \{u.mouse_moved.moved.get().0}")
+    }
+    if !(u.left_locked.untracked()) { panic(tag + " unlocked drag after 450ms released lock") }
+    let down = r.ptr_xy_since(from)
+    if !(down.length() == 1 && down[0].0 == "down" && down[0].1 == btn_primary) {
+      panic(tag + " unlocked hold+drag pointer events mismatch: \{down.length()}")
+    }
+    let rel_from = r.inputs().length()
+    r.t.act(view::Role::Button, view::Action::Activate, label=left)
+    r.t.draw()
+    if u.left_locked.untracked() { panic(tag + " first Activate after 450ms drag did not unlock") }
+    let rel = collections::arr_map(r.ptr_xy_since(rel_from), fn(p) { p.0 })
+    if !(rel == ["up"]) { panic(tag + " first Activate events mismatch") }
+    screen_done(r.t)
+
+    // 2b. Starting already locked: wait 450ms, drag 40px left, stays locked, 0 pointer inputs.
+    let r = mouse_float_live(platform)
+    let u = r.ui()
+    r.hold_label(left)
+    if !(u.left_locked.untracked()) { panic(tag + " failed to lock before 450ms drag") }
+    let (lx, ly) = collections::opt_unwrap(r.labelled(left))
+    let from = r.inputs().length()
+    r.t.press_at(lx, ly)
+    r.t.run_for(screen_hold_ms + 50.0)
+    r.t.move_to(lx - 40.0, ly)
+    r.t.run_for(40.0)
+    r.t.release(lx - 40.0, ly)
+    r.t.draw()
+    if !(u.mouse_moved.moved.get().0 < -20.0) {
+      panic(tag + " locked afloat_node did not drag after 450ms: \{u.mouse_moved.moved.get().0}")
+    }
+    if !(u.left_locked.untracked()) { panic(tag + " locked drag after 450ms released lock") }
+    if !(r.ptr_xy_since(from).length() == 0) { panic(tag + " locked hold+drag sent pointer input") }
+    screen_done(r.t)
+  }
+}
+
+///|
+test "sideways, fullscreen, portrait foot, and floating mouse bar layouts have zero tree_room_faults" {
+  let r = sideways_keys_live(false, 60.0)
+  let f = r.t.tree_room_faults()
+  if !(f.length() == 0) { panic("sideways room faults: \{f.join(" | ")}") }
+  screen_done(r.t)
+
+  let r = sideways_keys_live(true, 60.0)
+  let f = r.t.tree_room_faults()
+  if !(f.length() == 0) { panic("fullscreen room faults: \{f.join(" | ")}") }
+  screen_done(r.t)
+
+  let r = portrait_foot_live()
+  let f = r.t.tree_room_faults()
+  if !(f.length() == 0) { panic("portrait foot room faults: \{f.join(" | ")}") }
+  screen_done(r.t)
+
+  let r = mouse_float_live(1)
+  let f = r.t.tree_room_faults()
+  if !(f.length() == 0) { panic("floating mouse bar room faults: \{f.join(" | ")}") }
+  screen_done(r.t)
+}
+
+///|
+/// Bounding rect `(x, y, w, h)` of the visible semantics node labelled `label`.
+fn ScreenRig::label_rect(self : ScreenRig, label : String) -> (Double, Double, Double, Double) {
+  for s in self.t.semantics() {
+    if s.label == label && !s.hidden {
+      return s.rect
+    }
+  }
+  panic("nothing labelled " + label)
+}
+
+///|
+test "floating keys row, portrait foot, and floating mouse bar: <= screen_slop edge jitter keeps tap, unlock, and hold working; resting on mouseRight never locks mouseLeft" {
+  // 1. All 3 mouseLeft sites: press 2px inside top edge, wobble 3px outside (|dy| = 5 <= 8), return inside.
+  for site in [0, 1, 2] {
+    let tag = "site=\{site}"
+    let mk = fn() -> ScreenRig {
+      if site == 0 {
+        sideways_keys_live(false, 60.0)
+      } else if site == 1 {
+        portrait_foot_live()
+      } else {
+        mouse_float_live(1)
+      }
+    }
+    // 1a. Unlocked short tap (150ms): emits ["down", "up"].
+    let r = mk()
+    let left = tr("android-misc.screen.key.mouseLeft")
+    let u = r.ui()
+    let (rx, ry, rw, _) = r.label_rect(left)
+    let x = rx + rw / 2.0
+    let y0 = ry + 2.0
+    let y_out = ry - 3.0
+    let from = r.inputs().length()
+    r.t.press_at(x, y0)
+    r.t.run_for(50.0)
+    r.t.move_to(x, y_out)
+    r.t.run_for(50.0)
+    r.t.move_to(x, y0)
+    r.t.run_for(50.0)
+    r.t.release(x, y0)
+    r.t.run_for(screen_double_tap_ms)
+    let got = collections::arr_map(r.ptr_xy_since(from), fn(p) { p.0 })
+    if !(got == ["down", "up"]) { panic(tag + " edge wobble unlocked tap failed: \{got.length()}") }
+    if u.left_locked.untracked() { panic(tag + " edge wobble unlocked tap locked") }
+    screen_done(r.t)
+
+    // 1b. Locked short tap (150ms): unlocks with ["up"].
+    let r = mk()
+    let left = tr("android-misc.screen.key.mouseLeft")
+    let u = r.ui()
+    r.hold_label(left)
+    if !(u.left_locked.untracked()) { panic(tag + " failed to lock before edge wobble unlock") }
+    let (rx, ry, rw, _) = r.label_rect(left)
+    let x = rx + rw / 2.0
+    let y0 = ry + 2.0
+    let y_out = ry - 3.0
+    let from = r.inputs().length()
+    r.t.press_at(x, y0)
+    r.t.run_for(50.0)
+    r.t.move_to(x, y_out)
+    r.t.run_for(50.0)
+    r.t.move_to(x, y0)
+    r.t.run_for(50.0)
+    r.t.release(x, y0)
+    r.t.draw()
+    let got = collections::arr_map(r.ptr_xy_since(from), fn(p) { p.0 })
+    if !(got == ["up"]) { panic(tag + " edge wobble locked tap failed: \{got.length()}") }
+    if u.left_locked.untracked() { panic(tag + " edge wobble locked tap did not unlock") }
+    screen_done(r.t)
+
+    // 1c. Same edge wobble (-3px out and back inside), held to 450ms: locks with ["down"].
+    let r = mk()
+    let left = tr("android-misc.screen.key.mouseLeft")
+    let u = r.ui()
+    let (rx, ry, rw, _) = r.label_rect(left)
+    let x = rx + rw / 2.0
+    let y0 = ry + 2.0
+    let y_out = ry - 3.0
+    let from = r.inputs().length()
+    r.t.press_at(x, y0)
+    r.t.run_for(50.0)
+    r.t.move_to(x, y_out)
+    r.t.run_for(50.0)
+    r.t.move_to(x, y0)
+    r.t.run_for(350.0)
+    r.t.release(x, y0)
+    r.t.run_for(screen_double_tap_ms)
+    let got = collections::arr_map(r.ptr_xy_since(from), fn(p) { p.0 })
+    if !(got == ["down"]) { panic(tag + " edge wobble hold failed: \{got.length()}") }
+    if !(u.left_locked.untracked()) { panic(tag + " edge wobble hold did not lock") }
+    screen_done(r.t)
+  }
+
+  // 2. row_key_node: press 1px inside top edge, move 1px outside (still in 44px near-touch reach), lift at 100ms.
+  let r = sideways_keys_live(false, 60.0)
+  let left = tr("android-misc.screen.key.mouseLeft")
+  let u = r.ui()
+  let (rx, ry, rw, _) = r.label_rect(left)
+  let x = rx + rw / 2.0
+  let from = r.inputs().length()
+  r.t.press_at(x, ry + 1.0)
+  r.t.run_for(50.0)
+  r.t.move_to(x, ry - 1.0)
+  r.t.run_for(50.0)
+  r.t.release(x, ry - 1.0)
+  r.t.run_for(screen_double_tap_ms)
+  let got = collections::arr_map(r.ptr_xy_since(from), fn(p) { p.0 })
+  if !(got == ["down", "up"]) { panic("row_key_node 1px near-touch reach release failed: \{got.length()}") }
+  if u.left_locked.untracked() { panic("row_key_node 1px near-touch reach release locked") }
+  screen_done(r.t)
+
+  // 3. row_key_node: press 2px inside right edge of mouseLeft, slide 6px right onto mouseRight (<= 8px), hold 450ms.
+  let r = sideways_keys_live(false, 60.0)
+  let left = tr("android-misc.screen.key.mouseLeft")
+  let right = tr("android-misc.screen.key.mouseRight")
+  let u = r.ui()
+  let (lx, ly, lw, lh) = r.label_rect(left)
+  let (rx, _, _, _) = r.label_rect(right)
+  let x0 = lx + lw - 2.0
+  let x_on_right = x0 + 6.0
+  let y = ly + lh / 2.0
+  if !(x_on_right >= rx) { panic("expected +6px from mouseLeft right edge to land on mouseRight: \{x_on_right} < \{rx}") }
+  let from = r.inputs().length()
+  r.t.press_at(x0, y)
+  r.t.run_for(50.0)
+  r.t.move_to(x_on_right, y)
+  r.t.run_for(400.0)
+  r.t.release(x_on_right, y)
+  r.t.run_for(screen_double_tap_ms)
+  if u.left_locked.untracked() { panic("resting 6px right on mouseRight locked mouseLeft") }
+  if !(r.ptr_xy_since(from).length() == 0) { panic("resting 6px right on mouseRight emitted pointer input") }
+  screen_done(r.t)
+}
+
+///|
+test "floating keys row and portrait foot: slow inside-button drift > 8px clicks on simulator/android and unlocks when already locked" {
+  // 1. Simulator and Android row_key_node (no hold timer armed): slow +10px drift inside button still clicks.
+  for sid in ["simulator:ios-1", "android:emu-5554"] {
+    for early in [false, true] {
+      let tag = "sid=\{sid} early=\{early}"
+      let r = sideways_sim_keys_live(sid, false, 60.0)
+      let left = tr("android-misc.screen.key.mouseLeft")
+      let u = r.ui()
+      let (lx, ly) = collections::opt_unwrap(r.labelled(left))
+      let from = r.inputs().length()
+      r.t.press_at(lx, ly)
+      if early {
+        r.t.run_for(100.0)
+        r.t.move_to(lx + 10.0, ly)
+        r.t.run_for(350.0)
+      } else {
+        r.t.run_for(450.0)
+        r.t.move_to(lx + 10.0, ly)
+        r.t.run_for(20.0)
+      }
+      r.t.release(lx + 10.0, ly)
+      r.t.run_for(screen_double_tap_ms)
+      let got = collections::arr_map(r.ptr_xy_since(from), fn(p) { p.0 })
+      if !(got == ["down", "up"]) { panic(tag + " simulator slow drift did not click: \{got.length()}") }
+      if u.left_locked.untracked() { panic(tag + " simulator slow drift locked mouseLeft") }
+      screen_done(r.t)
+    }
+  }
+
+  // 2. Already-locked portrait foot and sideways row_key_node (no hold timer armed): slow +10px drift unlocks.
+  for portrait in [false, true] {
+    for early in [false, true] {
+      let tag = "portrait=\{portrait} early=\{early}"
+      let r = if portrait { portrait_foot_live() } else { sideways_keys_live(false, 60.0) }
+      let left = tr("android-misc.screen.key.mouseLeft")
+      let u = r.ui()
+      r.hold_label(left)
+      if !(u.left_locked.untracked()) { panic(tag + " failed to lock before slow drift unlock") }
+      let (lx, ly) = collections::opt_unwrap(r.labelled(left))
+      let from = r.inputs().length()
+      r.t.press_at(lx, ly)
+      if early {
+        r.t.run_for(100.0)
+        r.t.move_to(lx + 10.0, ly)
+        r.t.run_for(350.0)
+      } else {
+        r.t.run_for(450.0)
+        r.t.move_to(lx + 10.0, ly)
+        r.t.run_for(20.0)
+      }
+      r.t.release(lx + 10.0, ly)
+      r.t.draw()
+      let got = collections::arr_map(r.ptr_xy_since(from), fn(p) { p.0 })
+      if !(got == ["up"]) { panic(tag + " locked slow drift did not unlock: \{got.length()}") }
+      if u.left_locked.untracked() { panic(tag + " locked slow drift left mouseLeft locked") }
+      screen_done(r.t)
+    }
+  }
+}
+
+///|
+test "floating keys row: stale flags never swallow synthetic Tree::press after off-target lift or ancestor scroll claim" {
+  // 1. Lock mouseLeft (450ms) -> slide +150px off and lift -> advance 100ms -> Tree::press(lx, ly) unlocks.
+  let r = sideways_keys_live(false, 60.0)
+  let left = tr("android-misc.screen.key.mouseLeft")
+  let u = r.ui()
+  let (lx, ly) = collections::opt_unwrap(r.labelled(left))
+  r.t.press_at(lx, ly)
+  r.t.run_for(screen_hold_ms + 50.0)
+  if !(u.left_locked.untracked()) { panic("failed to lock before off-target lift") }
+  r.t.move_to(lx + 150.0, ly)
+  r.t.release(lx + 150.0, ly)
+  r.t.run_for(100.0)
+  let rel_from = r.inputs().length()
+  let pressed = match ui::view_tree() {
+    Some(t) => t.press(lx, ly)
+    Option::None => panic("missing view_tree")
+  }
+  r.t.draw()
+  if !pressed { panic("Tree::press returned false after off-target lift") }
+  if u.left_locked.untracked() { panic("Tree::press did not unlock mouseLeft after off-target lift") }
+  let got = collections::arr_map(r.ptr_xy_since(rel_from), fn(p) { p.0 })
+  if !(got == ["up"]) { panic("Tree::press unlock events mismatch: \{got.length()}") }
+  screen_done(r.t)
+
+  // 2. Narrow 480px row: off-axis scroll claim on mouseLeft -> scroll back -> Tree::press(nx, ny) clicks.
+  let r = narrow_keys_live(1, "", false)
+  let left = tr("android-misc.screen.key.mouseLeft")
+  let u = r.ui()
+  let (lx, ly) = collections::opt_unwrap(r.labelled(left))
+  r.t.press_at(lx, ly)
+  r.t.run_for(30.0)
+  r.t.move_to(lx, ly - 9.0)
+  r.t.run_for(30.0)
+  r.t.move_to(lx - 90.0, ly - 9.0)
+  r.t.run_for(30.0)
+  r.t.release(lx - 90.0, ly - 9.0)
+  r.t.run_for(screen_double_tap_ms)
+  // Scroll back right so mouseLeft returns fully inside the row viewport before Tree::press.
+  let esc = collections::opt_unwrap(r.labelled("Esc"))
+  r.t.press_at(esc.0, esc.1)
+  r.t.run_for(30.0)
+  r.t.move_to(esc.0 + 160.0, esc.1)
+  r.t.run_for(30.0)
+  r.t.release(esc.0 + 160.0, esc.1)
+  r.t.run_for(screen_double_tap_ms)
+  let (nx, ny) = collections::opt_unwrap(r.labelled(left))
+  if !(nx >= lx - 2.0) { panic("expected mouseLeft to scroll back into full view: \{nx} < \{lx}") }
+  let click_from = r.inputs().length()
+  let pressed = match ui::view_tree() {
+    Some(t) => t.press(nx, ny)
+    Option::None => panic("missing view_tree")
+  }
+  r.t.draw()
+  if !pressed { panic("Tree::press returned false after ancestor scroll claim") }
+  if u.left_locked.untracked() { panic("Tree::press unexpectedly locked mouseLeft") }
+  let got = collections::arr_map(r.ptr_xy_since(click_from), fn(p) { p.0 })
+  if !(got == ["down", "up"]) { panic("Tree::press click events mismatch after scroll claim: \{got.length()}") }
+  screen_done(r.t)
+}
+
+///|
+test "floating keys row: press in near-touch reach margin above pill and drift +10px horizontally still clicks" {
+  let r = sideways_keys_live(false, 60.0)
+  let left = tr("android-misc.screen.key.mouseLeft")
+  let u = r.ui()
+  let (rx, ry, rw, _) = r.label_rect(left)
+  let x0 = rx + rw / 2.0 - 5.0
+  let y = ry - 2.0
+  let from = r.inputs().length()
+  r.t.press_at(x0, y)
+  r.t.run_for(50.0)
+  r.t.move_to(x0 + 10.0, y)
+  r.t.run_for(50.0)
+  r.t.release(x0 + 10.0, y)
+  r.t.run_for(screen_double_tap_ms)
+  let got = collections::arr_map(r.ptr_xy_since(from), fn(p) { p.0 })
+  if !(got == ["down", "up"]) { panic("near-touch reach +10px drift click failed: \{got.length()}") }
+  if u.left_locked.untracked() { panic("near-touch reach +10px drift locked mouseLeft") }
+  screen_done(r.t)
+}
